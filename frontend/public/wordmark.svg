@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 450 150" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <linearGradient id="blue" x2="0" y2="1">
+      <stop stop-color="#30baff"/><stop offset="1" stop-color="#1470ee"/>
+    </linearGradient>
+    <linearGradient id="orange" x2="0" y2="1">
+      <stop stop-color="#ffcf29"/><stop offset="1" stop-color="#ff8c11"/>
+    </linearGradient>
+    <path id="xing" transform="translate(17 39) rotate(-7 45 45)" d="M15 2H76V36H15ZM17 19H74 M14 50L3 65M15 55H85M46 48V91M17 73H76M4 92H89"/>
+    <path id="ya" transform="translate(126 35) rotate(3 46 45)" d="M2 12H91M27 2V21M66 2V21 M6 35H86 M66 36V91Q66 95 53 93 M19 39L12 58H91 M56 60Q38 83 8 90"/>
+    <path id="xue" transform="translate(236 38) rotate(-5 44 45)" d="M16 5L22 13 M43 1L48 11 M78 3L69 13 M4 42V28H89V42 M25 46H68L47 63V87Q47 95 31 92 M4 66H90"/>
+    <path id="yuan" transform="translate(347 39) rotate(5 44 45)" d="M4 11Q4 3 12 3H79Q87 3 87 11V83Q87 91 79 91H12Q4 91 4 83Z M30 24H60 M24 43H67 M36 45Q36 61 24 70M55 45V63Q55 71 68 68"/>
+    <path id="sprout" d="M167 34Q148 39 142 16Q165 12 167 34 M169 34Q173 7 198 8Q196 36 169 34"/>
+  </defs>
+  <g stroke="white" stroke-width="31">
+    <use xlink:href="#xing"/><use xlink:href="#ya"/><use xlink:href="#xue"/><use xlink:href="#yuan"/>
+    <use xlink:href="#sprout" stroke-width="13" fill="white"/>
+  </g>
+  <g stroke-width="12.5">
+    <use xlink:href="#xing" stroke="url(#blue)"/><use xlink:href="#ya" stroke="url(#blue)"/>
+    <use xlink:href="#xue" stroke="url(#orange)"/><use xlink:href="#yuan" stroke="url(#orange)" stroke-width="12"/>
+    <use xlink:href="#sprout" fill="#72d737" stroke="#51c63c" stroke-width="2"/>
+  </g>
+</svg>

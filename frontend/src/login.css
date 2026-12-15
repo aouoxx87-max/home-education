@@ -1,0 +1,188 @@
+.login {
+  position: relative;
+  isolation: isolate;
+  min-height: max(100svh, 640px);
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  padding: 54px max(7vw, calc(25vw - 217px)) 46px 0;
+  overflow: hidden;
+  background: #70c8ff;
+}
+.scenery {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: url('/campus.webp') center / 100% 100% no-repeat;
+}
+.brand {
+  position: absolute;
+  width: min(30vw, 560px);
+  top: 24%;
+  left: 30.5%;
+  transform: translate(-50%, -50%);
+}
+.brand h1 img {
+  width: 100%;
+  filter: drop-shadow(0 4px 0 #3480d366) drop-shadow(0 8px 8px #1571bf24);
+}
+.brand p {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1em;
+  margin-top: .76em;
+  color: white;
+  font-size: clamp(18px, 1.65vw, 32px);
+  font-weight: 700;
+  letter-spacing: .19em;
+  text-shadow: 0 2px 4px #1878d270;
+}
+.brand p::before, .brand p::after { content: ''; width: 1.9em; height: 3px; border-radius: 2px; background: white; }
+.flight { width: 35%; position: absolute; right: -32%; top: -17%; }
+.spark { position: absolute; background: #ffdf33; clip-path: polygon(50% 0, 68% 33%, 100% 50%, 68% 67%, 50% 100%, 32% 67%, 0 50%, 32% 33%); aspect-ratio: 4/5; }
+.spark.big { width: 8.5%; left: -8%; top: 13%; rotate: -12deg; }
+.spark.small { width: 4%; left: -11%; top: 40%; background: white; }
+.login-card {
+  position: relative;
+  width: clamp(390px, 31vw, 464px);
+  background: #fff;
+  border-radius: 38px;
+  padding: 46px clamp(34px, 3vw, 48px) 36px;
+  box-shadow: 0 7px 0 #d4edff, 0 18px 42px #2969ac38;
+  text-align: center;
+}
+.sticker {
+  width: 98px;
+  position: absolute;
+  top: -44px;
+  right: -27px;
+  transform: rotate(15deg);
+  filter: drop-shadow(0 5px 4px #a266111f);
+  animation: bob 4s ease-in-out infinite;
+}
+@keyframes bob { 50% { transform: translateY(-5px) rotate(9deg); } }
+#welcome {
+  color: var(--ink);
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: .05em;
+  line-height: 1.4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+#welcome i, #welcome i::before, #welcome i::after {
+  display: block;
+  background: #ffbc21;
+  border-radius: 4px;
+  width: 15px;
+  height: 4px;
+  position: relative;
+}
+#welcome i { transform: rotate(15deg); }
+#welcome i::before, #welcome i::after { content: ''; position: absolute; width: 10px; }
+#welcome i::before { transform: rotate(33deg); left: 6px; top: -10px; }
+#welcome i::after { transform: rotate(-33deg); left: 6px; top: 10px; }
+#welcome i:last-child { transform: scaleX(-1) rotate(15deg); }
+.greeting { font-size: 16px; color: var(--muted); margin: 10px 0 32px; }
+.input {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 0 9px 0 18px;
+  height: 58px;
+  background: #f5f9ff;
+  border: 2px solid #e0ebf9;
+  border-radius: 16px;
+  color: #5a99e6;
+  cursor: text;
+}
+.input + .input { margin-top: 18px; }
+.input:focus-within { border-color: #52a7ff; background: white; box-shadow: 0 0 0 4px #2288fd10; }
+.input > svg { width: 22px; }
+.input input {
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  flex: 1;
+  border: none;
+  outline: none;
+  background: none;
+  color: var(--ink);
+  font-size: 16px;
+}
+.input input::placeholder { color: #869db9; }
+.input .icon-button svg { width: 20px; }
+.login-options {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 14px;
+  font-size: 14px;
+  color: #5a7295;
+}
+.login-options label { display: flex; align-items: center; gap: 7px; cursor: pointer; padding: 4px 0; }
+.login-options input { appearance: none; width: 17px; height: 17px; margin: 0; cursor: pointer; border-radius: 5px; border: 1.5px solid #b5cae4; }
+.login-options button, .demo-row button { color: var(--primary); }
+.login-options button:hover, .demo-row button:hover { color: #104cbd; }
+.login-button { min-height: 56px; margin-top: 26px; gap: 10px; font-size: 20px; }
+.login-button span { letter-spacing: .22em; }
+.demo-row { margin-top: 33px; display: flex; align-items: center; gap: 22px; }
+.demo-row::before, .demo-row::after { content: ''; flex: 1; height: 1px; background: #dce8f6; }
+.demo-row button { font-weight: 600; padding: 5px; gap: 8px; }
+.credentials { display: grid; grid-template-columns: 1fr 3fr; padding: 16px 22px; gap: 10px; background: #f1f8ff; border-radius: 14px; }
+.credentials dd { color: var(--primary); font-weight: 700; user-select: all; }
+@media (max-aspect-ratio: 13/10) {
+  .scenery { background-size: 118% 100%; background-position: 25% center; }
+  .login-card { width: min(38vw, 414px); padding-inline: 28px; }
+  .login { padding-right: 5vw; }
+  .brand { left: 29%; }
+}
+@media (min-aspect-ratio: 19/10) {
+  .scenery { background-size: 100% auto; background-position: center 62%; }
+  .brand { width: min(25vw, 64vh); top: 20%; }
+}
+@media (max-width: 900px), (max-aspect-ratio: 21/20) {
+  .login {
+    flex-direction: column;
+    min-height: 100svh;
+    justify-content: flex-start;
+    padding: min(89vw, 542px) 20px 36px;
+    background: #eff9ff;
+  }
+  .scenery {
+    height: min(103vw, 630px);
+    background-image: linear-gradient(transparent 84%, #eff9ff 100%), url('/campus.webp');
+    background-size: cover;
+    background-position: 8% top;
+  }
+  .brand { top: min(21vw, 126px); left: 49%; width: min(53vw, 305px); }
+  .brand p { font-size: clamp(13px, 3.2vw, 18px); margin-top: .45em; }
+  .brand p::before, .brand p::after { height: 2px; }
+  .login-card { width: min(100%, 420px); padding: 30px 25px 24px; border-radius: 28px; }
+  .sticker { width: 74px; right: -10px; top: -29px; }
+  #welcome { font-size: 26px; }
+  .greeting { margin: 7px 0 21px; font-size: 14px; }
+  .input { height: 52px; }
+  .input + .input { margin-top: 14px; }
+  .login-button { margin-top: 18px; min-height: 50px; }
+  .demo-row { margin-top: 22px; }
+}
+.login-options input:checked { background: var(--primary); border-color: var(--primary); }
+.login-options input:checked::after {
+  content: '';
+  display: block;
+  width: 4px;
+  height: 8px;
+  border: solid white;
+  border-width: 0 2px 2px 0;
+  transform: translate(4px, 1px) rotate(45deg);
+}
+@media (min-width: 710px) and (max-width: 900px) and (min-aspect-ratio: 7/5) {
+  .login { flex-direction: row; justify-content: flex-end; min-height: max(100svh, 485px); padding: 46px 4vw 30px 0; }
+  .scenery { height: 100%; background: url('/campus.webp') center / 100% 100%; }
+  .brand { left: 28%; top: 22%; width: 32vw; }
+  .brand p { font-size: 15px; }
+  .login-card { width: 42vw; padding: 22px; }
+}

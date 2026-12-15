@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 112 118">
+  <defs>
+    <linearGradient id="sun" x2="0" y2="1"><stop stop-color="#ffed64"/><stop offset="1" stop-color="#ffbc20"/></linearGradient>
+    <path id="leaf" d="M55 32Q32 33 30 12Q51 10 55 28Q55 7 79 6Q80 27 55 32Z"/>
+    <path id="body" d="M44 34Q55 15 67 34L76 48 95 51Q114 54 100 70L87 82 89 99Q91 118 73 110L56 102 39 110Q20 118 23 99L25 82 12 70Q-2 54 17 51L36 48Z"/>
+  </defs>
+  <g stroke-linejoin="round">
+    <use xlink:href="#leaf" stroke="white" stroke-width="10"/>
+    <use xlink:href="#body" stroke="white" stroke-width="11"/>
+    <use xlink:href="#leaf" fill="#86dc3f" stroke="#54b93b" stroke-width="3"/>
+    <use xlink:href="#body" fill="url(#sun)" stroke="#f39a1c" stroke-width="3"/>
+    <path d="M16 65Q11 59 23 59L31 58M48 42L52 36" fill="none" stroke="#fff8a3" stroke-width="5" stroke-linecap="round"/>
+    <g fill="#663722">
+      <ellipse cx="40" cy="69" rx="4.5" ry="6.4"/><ellipse cx="72" cy="69" rx="4.5" ry="6.4"/>
+      <path d="M50 75Q56 77 62 75C62 87 50 87 50 75Z" stroke="#663722" stroke-width="2.5"/>
+    </g>
+    <path d="M52 80Q56 77 60 80Q56 86 52 80" fill="#fc7054"/>
+    <g fill="#ff9064"><ellipse cx="32" cy="78" rx="7" ry="4"/><ellipse cx="80" cy="78" rx="7" ry="4"/></g>
+  </g>
+</svg>

@@ -1,0 +1,55 @@
+:root {
+  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  color: #233f6b;
+  background: #edf7ff;
+  font-synthesis: none;
+  --ink: #1d3964;
+  --primary: #1674eb;
+  --muted: #6981a2;
+  --line: #e3edf8;
+  --shadow: 0 6px 18px #2858950a, 0 2px 4px #26558e06;
+}
+* { box-sizing: border-box; }
+body, h1, h2, h3, p, dd { margin: 0; }
+button, input { font: inherit; color: inherit; }
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  transition: transform .18s, background .18s, color .18s, box-shadow .18s;
+}
+button:disabled { opacity: .65; cursor: wait; }
+:focus-visible { outline: 3px solid #ee9600; outline-offset: 3px; }
+img, svg { display: block; }
+svg { flex-shrink: 0; }
+.primary {
+  width: 100%;
+  min-height: 48px;
+  font-weight: 700;
+  color: white;
+  font-size: 17px;
+  background: linear-gradient(#39aaff, #1682fa);
+  border-radius: 15px;
+  box-shadow: 0 4px #0b69de, 0 9px 16px #2383ff33;
+}
+.primary:hover { transform: translateY(-2px); background: linear-gradient(#279fff, #1177f1); }
+.primary:active { transform: translateY(3px); box-shadow: 0 1px #0b69de; }
+.icon-button { width: 40px; height: 40px; color: #8ba4c3; border-radius: 50%; }
+.icon-button:hover { color: var(--primary); background: #e4f3ff; }
+.loading { display: grid; place-items: center; min-height: 100dvh; color: var(--muted); }
+[role="alert"] { margin: 12px 0 0; font-size: 14px; color: #ce3c37; }
+dialog { padding: 0; border: none; width: min(420px, 90vw); border-radius: 26px; color: inherit; box-shadow: 0 20px 70px #12366540; }
+dialog::backdrop { background: #16345755; backdrop-filter: blur(4px); }
+.dialog-content { padding: 30px; }
+dialog .close { position: absolute; right: 14px; top: 14px; }
+dialog h2 { margin: 0 24px 20px 0; font-size: 22px; }
+dialog p { line-height: 1.8; }
+dialog .primary { margin-top: 22px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
