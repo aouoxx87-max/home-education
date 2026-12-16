@@ -35,28 +35,40 @@ test('账号校验、登录帮助、刷新和退出', async ({ page }) => {
   await expect(submit).toBeVisible()
 })
 
-test('三门学科独立切换，数学左侧入口和记录可用', async ({ page }) => {
+test('三门学科的四个栏目均加载对应接口和题目', async ({ page }) => {
+  const requests = new Set<string>()
+  page.on('response', response => {
+    if (response.ok()) requests.add(new URL(response.url()).pathname)
+  })
   await openSchool(page)
-  await page.getByRole('button', { name: '语文' }).click()
-  await expect(page.getByText('“假期”中的“假”读什么？')).toBeVisible()
-  await page.getByRole('button', { name: '英语' }).click()
-  await expect(page.getByText('下面哪个单词表示“兔子”？')).toBeVisible()
-  await page.getByRole('button', { name: '数学' }).click()
-  const menu = page.getByRole('navigation', { name: '数学学习菜单' })
-  await expect(menu.getByRole('button')).toHaveText(['历史错题', '最近练习', '近期考试', '每日总结'])
-  for (const section of ['最近练习', '近期考试']) {
-    await menu.getByText(section).click()
-    await expect(page.getByRole('heading', { name: section })).toBeVisible()
-    const records = page.locator('summary')
-    await expect(records).toHaveCount(2)
-    await records.first().click()
-    await page.getByText('去订正').first().click()
-    await expect(page.getByRole('dialog')).toBeVisible()
-    await page.getByRole('button', { name: '关闭' }).click()
+  for (const [subject, slug, question] of [
+    ['数学', 'math', '计算：36 + 24 ÷ 6'],
+    ['语文', 'chinese', '“假期”中的“假”读什么？'],
+    ['英语', 'english', '下面哪个单词表示“兔子”？'],
+  ]) {
+    await page.getByRole('button', { name: subject }).click()
+    const menu = page.getByRole('navigation', { name: subject + '学习菜单' })
+    await expect(menu.getByRole('button')).toHaveText(['历史错题', '最近练习', '近期考试', '每日总结'])
+    await expect(page.getByRole('listitem')).toHaveCount(6)
+    await expect(page.getByText(question)).toBeVisible()
+    for (const section of ['最近练习', '近期考试']) {
+      await menu.getByText(section).click()
+      await expect(page.getByRole('heading', { name: section })).toBeVisible()
+      const records = page.locator('summary')
+      await expect(records).toHaveCount(2)
+      await expect(records.first()).toContainText(subject)
+      await records.first().click()
+      await page.getByText('去订正').first().click()
+      await expect(page.getByRole('dialog')).toBeVisible()
+      await page.getByRole('button', { name: '关闭' }).click()
+    }
+    await menu.getByText('每日总结').click()
+    await page.getByText('查看历史错题').click()
+    await expect(page.getByRole('heading', { name: '历史错题' })).toBeVisible()
+    for (const path of ['mistakes', 'practice', 'exams', 'daily-summary']) {
+      expect(requests.has(`/api/subjects/${slug}/${path}`)).toBe(true)
+    }
   }
-  await menu.getByText('每日总结').click()
-  await page.getByText('查看历史错题').click()
-  await expect(page.getByRole('heading', { name: '历史错题' })).toBeVisible()
 })
 
 test('按知识点筛选，订正后同步到已掌握、今日目标和每日总结', async ({ page }) => {
@@ -89,4 +101,40 @@ test('小屏登录、学科导航和订正弹窗无横向溢出', async ({ page 
   await page.getByRole('button', { name: '英语' }).click()
   await expect(page.getByText('下面哪个单词表示“兔子”？')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+})
+
+test('迁移旧订正记录，分科保存同一题号的进度', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('xingya.solved.计算：36 + 24 ÷ 6 =（　）',
+      new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' }))
+  })
+  await openSchool(page)
+  await expect(page.getByRole('listitem').first()).toContainText('已掌握')
+  await page.getByRole('button', { name: '语文' }).click()
+  await expect(page.getByRole('listitem').first()).toContainText('去订正')
+  await page.getByText('开始订正').click()
+  await page.getByRole('dialog').getByText('jià').click()
+  await page.getByText('完成').click()
+  await expect(page.getByText('三科共订正 2 / 3 题')).toBeVisible()
+  for (const [subject, prompt] of [['语文', '假期'], ['数学', '36 + 24']]) {
+    await page.getByRole('button', { name: subject }).click()
+    await page.getByRole('button', { name: '每日总结' }).click()
+    await expect(page.getByRole('listitem')).toHaveCount(1)
+    await expect(page.getByRole('listitem')).toContainText(prompt)
+  }
+  await page.getByRole('button', { name: '英语' }).click()
+  await page.getByRole('button', { name: '每日总结' }).click()
+  await expect(page.getByText('查看历史错题')).toBeVisible()
+})
+
+test('加载失败可以重试，会话过期后返回登录页', async ({ page }) => {
+  await openSchool(page)
+  await page.route('**/subjects/english/mistakes', route => route.fulfill({ status: 503 }), { times: 1 })
+  await page.getByRole('button', { name: '英语' }).click()
+  await page.getByRole('button', { name: '重新加载' }).click()
+  await expect(page.getByRole('listitem')).toHaveCount(6)
+  await page.context().clearCookies()
+  await page.getByRole('button', { name: '近期考试' }).click()
+  await expect(page.getByRole('alert')).toContainText('登录已过期')
+  await expect(page.getByRole('button', { name: '一键体验' })).toBeVisible()
 })

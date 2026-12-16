@@ -35,24 +35,38 @@ frontend/
     layouts/school/         学科导航、栏目切换和个人信息
     pages/
       login/                登录
-      mistakes/             历史错题
-      practice/             最近练习
-      exams/                近期考试
-      daily-summary/        每日总结
-    features/study/         共享题库、订正进度、题目与记录组件
+      math/                 数学
+      chinese/              语文
+      english/              英语
+    features/study/         跨学科的题目、记录、订正进度和页面组件
   public/                   插画、字标和图标
   tests/                    Playwright 浏览器测试
 backend/
   app/
     main.py                 注册 API 路由、挂载前端构建产物
-    session/
-      router.py             会话接口与 Cookie
-      schemas.py            请求和响应模型
-      service.py            体验账号校验与会话管理
+    session/                登录、会话与退出
+    subjects/
+      catalog.py            共享数据模型与记录筛选逻辑
+      math/                 数学题库和接口
+      chinese/              语文题库和接口
+      english/              英语题库和接口
   tests/                    pytest 接口测试
 ```
 
-每个页面的入口是 `pages/<页面>/index.tsx`，专用样式与页面放在一起。练习和考试各自定义页面内容，复用 `features/study/LessonRecords.tsx`。新增学习栏目时，在 `layouts/school/index.tsx` 中接入菜单和页面。后端按业务建包，在 `app/main.py` 中注册路由。
+### 学科与子菜单
+
+每个学科下面都有四个独立的子菜单目录。学科标识在前后端统一为 `math`、`chinese`、`english`。
+
+| 子菜单 | 前端 `frontend/src/pages/<学科>/` | 后端 `backend/app/subjects/<学科>/` | GET 接口 |
+|---|---|---|---|
+| 历史错题 | `mistakes/index.tsx` | `mistakes/__init__.py` | `/api/subjects/<学科>/mistakes` |
+| 最近练习 | `practice/index.tsx` | `practice/__init__.py` | `/api/subjects/<学科>/practice` |
+| 近期考试 | `exams/index.tsx` | `exams/__init__.py` | `/api/subjects/<学科>/exams` |
+| 每日总结 | `daily-summary/index.tsx` | `daily_summary/__init__.py` | `/api/subjects/<学科>/daily-summary` |
+
+- 前端在各学科的 `index.ts` 注册页面，`layouts/school/` 负责学科和子菜单切换。页面专用内容放在对应子菜单中，通用界面与订正逻辑放在 `features/study/`。
+- 后端在各学科的 `__init__.py` 汇总四个子菜单路由，`data.py` 存放该学科的示例题库。同一学科中的题号必须唯一，修改题干时保留原题号以关联订正记录。
+- 学习接口需要登录。每日总结接受当天已订正的题号，例如 `GET /api/subjects/math/daily-summary?solved=1&solved=3`。不传题号时返回空记录。
 
 ## 本地预览构建产物
 
@@ -69,8 +83,8 @@ uv run --frozen uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 - 登录后默认进入数学的历史错题。语文、英语也使用同一套导航，切换学科会换到相应的示例题库。
 - 历史错题支持按知识点、掌握状态筛选。最近练习和近期考试可以展开查看对应错题。订正后可看解析，每日总结列出本学科当天订正的题目。
-- 示例数据位于 `frontend/src/features/study/lessons.ts`。每科有 6 道题，其中 2 道预设为已掌握。练习和考试日期相对于浏览当天生成。
-- 订正日期和可选的账号名仅保存在当前浏览器的 localStorage 中。退出后保留，清除该站点数据可重置。请勿在体验页输入个人密码或学生资料。
+- 示例数据位于 `backend/app/subjects/<学科>/data.py`。每科有 6 道题，其中 2 道预设为已掌握。练习和考试日期相对于浏览当天生成。
+- 订正日期和可选的账号名仅保存在当前浏览器的 localStorage 中。订正记录按学科和题号区分，加载旧题目时会迁移以前按题干保存的记录。退出后保留，清除该站点数据可重置。请勿在体验页输入个人密码或学生资料。
 - 后端仅提供一个公开体验账号。会话使用 HttpOnly Cookie 和单进程内存，12 小时后或后端重启后失效。真实学生账号、学习数据持久化和跨设备同步尚未接入。
 
 两张原创场景插画的生成记录见 [插画说明](docs/illustrations.md)。

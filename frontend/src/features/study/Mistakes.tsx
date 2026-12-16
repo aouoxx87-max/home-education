@@ -1,16 +1,15 @@
 import { useState } from 'react'
 import { ChevronDown, ListFilter, PencilLine } from 'lucide-react'
-import type { Question, Subject } from '../../features/study/lessons'
-import { QuestionList, type QuestionListProps } from '../../features/study/QuestionList'
-import { StudyBanner } from '../../features/study/StudyBanner'
+import type { Question, StudyPageProps } from './lessons'
+import { QuestionList, type QuestionListProps } from './QuestionList'
+import { StudyBanner } from './StudyBanner'
 import './mistakes.css'
 
-interface Props extends QuestionListProps {
-  subject: Subject
-  studentName: string
+interface Props extends StudyPageProps {
+  subject: string
 }
 
-export function MistakesPage({ subject, studentName, items, onReview }: Props) {
+export function MistakesPage({ subject, studentName, questions: items, lessons, onReview }: Props) {
   const pending = items.filter(q => !q.mastered)
   const description = pending.length
     ? `${studentName}，还有 ${pending.length} 道${subject}错题等你挑战！`
@@ -24,12 +23,12 @@ export function MistakesPage({ subject, studentName, items, onReview }: Props) {
             <PencilLine size={18} />开始订正
           </button>}
       </StudyBanner>
-      <FilteredQuestions items={items} onReview={onReview} />
+      <FilteredQuestions lessons={lessons} items={items} onReview={onReview} />
     </>
   )
 }
 
-function FilteredQuestions({ items, onReview }: QuestionListProps) {
+function FilteredQuestions({ items, lessons, onReview }: QuestionListProps) {
   const [tab, setTab] = useState('全部')
   const [topic, setTopic] = useState('全部知识点')
   const topics = ['全部知识点', ...new Set(items.map(item => item.topic))]
@@ -57,7 +56,7 @@ function FilteredQuestions({ items, onReview }: QuestionListProps) {
           <ChevronDown size={15} />
         </label>
       </div>
-      {groups[tab].length ? <QuestionList items={groups[tab]} onReview={onReview} /> :
+      {groups[tab].length ? <QuestionList lessons={lessons} items={groups[tab]} onReview={onReview} /> :
         <p className="empty">{tab === '待订正' ? '真棒，这里的错题都掌握了！' : '这里还没有已掌握的题目，去试一试吧！'}</p>}
     </section>
   )

@@ -1,12 +1,13 @@
 import { ChevronRight, CircleCheck } from 'lucide-react'
-import { dayLabel, lessons, type Question } from './lessons'
+import { dayLabel, type Lesson, type Question } from './lessons'
 
 export interface QuestionListProps {
   items: Question[]
+  lessons: Record<number, Lesson>
   onReview: (question: Question) => void
 }
 
-export function QuestionList({ items, onReview }: QuestionListProps) {
+export function QuestionList({ items, lessons, onReview }: QuestionListProps) {
   return (
     <ol className="question-list">
       {items.map((item, index) => {
@@ -18,7 +19,7 @@ export function QuestionList({ items, onReview }: QuestionListProps) {
               <div className="metadata">
                 <strong>{item.topic}</strong>
                 <span>{lesson.title}</span>
-                <span>{dayLabel(lesson.daysAgo)}</span>
+                <span>{dayLabel(lesson.days_ago)}</span>
               </div>
               <h3>{item.prompt}</h3>
             </div>
