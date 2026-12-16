@@ -43,13 +43,6 @@ svg { flex-shrink: 0; }
 .icon-button:hover { color: var(--primary); background: #e4f3ff; }
 .loading { display: grid; place-items: center; min-height: 100dvh; color: var(--muted); }
 [role="alert"] { margin: 12px 0 0; font-size: 14px; color: #ce3c37; }
-dialog { padding: 0; border: none; width: min(420px, 90vw); border-radius: 26px; color: inherit; box-shadow: 0 20px 70px #12366540; }
-dialog::backdrop { background: #16345755; backdrop-filter: blur(4px); }
-.dialog-content { padding: 30px; }
-dialog .close { position: absolute; right: 14px; top: 14px; }
-dialog h2 { margin: 0 24px 20px 0; font-size: 22px; }
-dialog p { line-height: 1.8; }
-dialog .primary { margin-top: 22px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

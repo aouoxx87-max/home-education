@@ -1,13 +1,19 @@
 import { useState } from 'react'
 import {
   BookOpen, BookX, Calculator, ChevronDown, ChevronRight, ClipboardCheck,
-  Languages, LogOut, NotebookPen, PencilLine, PieChart, Star,
+  Languages, LogOut, NotebookPen, PieChart, Star,
 } from 'lucide-react'
-import { Dialog } from './Dialog'
-import { dayLabel, questions, subjects, type Question, type Subject } from './lessons'
-import { Mistakes, Records, Summary, Review } from './Study'
-import type { Student } from './main'
+import type { Student } from '../../api/session'
+import { Dialog } from '../../components/dialog'
+import { subjects, type Question, type Subject } from '../../features/study/lessons'
+import { ReviewDialog } from '../../features/study/ReviewDialog'
+import { useStudy } from '../../features/study/useStudy'
+import { DailySummaryPage } from '../../pages/daily-summary'
+import { ExamsPage } from '../../pages/exams'
+import { MistakesPage } from '../../pages/mistakes'
+import { PracticePage } from '../../pages/practice'
 import './school.css'
+import '../../features/study/study.css'
 
 const subjectIcons = { 数学: Calculator, 语文: BookOpen, 英语: Languages }
 const sections = [
@@ -24,33 +30,13 @@ interface Props {
   error: string
 }
 
-export function School({ student, onLogout, error }: Props) {
+export function SchoolLayout({ student, onLogout, error }: Props) {
   const [subject, setSubject] = useState<Subject>('数学')
   const [section, setSection] = useState<Section>('历史错题')
   const [profileOpen, setProfileOpen] = useState(false)
   const [review, setReview] = useState<Question | null>(null)
-  const [corrections, setCorrections] = useState(loadCorrections)
-
-  const today = dayLabel()
-  const totalToday = Object.values(corrections).filter(date => date === today).length
-  const items = questions[subject].map(q => ({
-    ...q, mastered: Boolean(q.mastered || corrections[q.prompt]),
-  }))
-  const pending = items.filter(q => !q.mastered)
-  const completedToday = items.filter(q => corrections[q.prompt] === today)
-  const description = {
-    历史错题: pending.length
-      ? `${student.name}，还有 ${pending.length} 道${subject}错题等你挑战！`
-      : `太棒了！${subject}错题已全部掌握！`,
-    最近练习: '回顾每次练习，看看哪里还可以进步。',
-    近期考试: '看看考试里的难题，再来挑战一次吧！',
-    每日总结: `今天你已经订正了 ${completedToday.length} 道${subject}错题。`,
-  }
-
-  function markCorrect(question: Question) {
-    localStorage.setItem('xingya.solved.' + question.prompt, today)
-    setCorrections({ ...corrections, [question.prompt]: today })
-  }
+  const { items, totalToday, completedToday, markCorrect } = useStudy(subject)
+  const listProps = { subject, items, onReview: setReview }
 
   return (
     <div className="school">
@@ -93,19 +79,13 @@ export function School({ student, onLogout, error }: Props) {
           </div>
         </aside>
         <main className="study" key={subject}>
-          <div className="banner">
-            <h1>{section}</h1>
-            <p>{description[section]}</p>
-            {section === '历史错题' && pending.length > 0 &&
-              <button className="primary" onClick={() => setReview(pending[0])}>
-                <PencilLine size={18} />开始订正
-              </button>}
-          </div>
-          {section === '历史错题' && <Mistakes items={items} onReview={setReview} />}
-          {(section === '最近练习' || section === '近期考试') &&
-            <Records key={section} subject={subject} section={section} items={items} onReview={setReview} />}
-          {section === '每日总结' &&
-            <Summary items={completedToday} onReview={setReview} onPractice={() => setSection('历史错题')} />}
+          {section === '历史错题' && <MistakesPage {...listProps} studentName={student.name} />}
+          {section === '最近练习' && <PracticePage {...listProps} />}
+          {section === '近期考试' && <ExamsPage {...listProps} />}
+          {section === '每日总结' && (
+            <DailySummaryPage subject={subject} items={completedToday} onReview={setReview}
+              onPractice={() => setSection('历史错题')} />
+          )}
         </main>
       </div>
       {profileOpen && (
@@ -116,16 +96,7 @@ export function School({ student, onLogout, error }: Props) {
           <button className="primary" onClick={onLogout}><LogOut size={18} />退出登录</button>
         </Dialog>
       )}
-      {review && <Review question={review} onCorrect={markCorrect} onClose={() => setReview(null)} />}
+      {review && <ReviewDialog question={review} onCorrect={markCorrect} onClose={() => setReview(null)} />}
     </div>
   )
-}
-
-function loadCorrections() {
-  const saved: Record<string, string> = {}
-  for (const question of Object.values(questions).flat()) {
-    const date = localStorage.getItem('xingya.solved.' + question.prompt)
-    if (date) saved[question.prompt] = date
-  }
-  return saved
 }

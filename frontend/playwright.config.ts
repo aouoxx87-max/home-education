@@ -9,7 +9,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: 'uv run --frozen uvicorn main:app --port 8011',
+    command: 'uv run --frozen uvicorn app.main:app --port 8011',
     cwd: '../backend',
     url: 'http://127.0.0.1:8011',
   },

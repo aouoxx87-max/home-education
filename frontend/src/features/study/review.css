@@ -1,0 +1,21 @@
+.prompt { font-size: 18px; font-weight: 600; }
+.answers { display: grid; gap: 12px; margin-top: 20px; }
+.answers button {
+  border-radius: 14px;
+  padding: 10px 15px;
+  text-align: left;
+  justify-content: flex-start;
+  gap: 10px;
+  background: #f2f8ff;
+  font-weight: 600;
+  border: 2px solid transparent;
+}
+.answers button:disabled { cursor: auto; opacity: 1; }
+.answers button:enabled:hover { border-color: #7cc4ff; }
+.answers .right { color: #078162; background: #ddfaef; border-color: #52d8ae; }
+.answers .wrong { background: #fff3e6; color: #bf6011; }
+.answers span { display: grid; place-items: center; font-size: 14px; width: 28px; height: 28px; border-radius: 50%; background: white; }
+.feedback, .hint { padding: 14px; background: #ecfaf3; color: #087e61; border-radius: 14px; margin-top: 16px; }
+.feedback h3 { display: flex; align-items: center; gap: 6px; font-size: 16px; margin-bottom: 4px; }
+.feedback p { font-size: 15px; }
+.hint { color: #a85515; background: #fff8ec; }

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { ArrowRight, CircleHelp, Eye, EyeOff, LockKeyhole, Rocket, UserRound } from 'lucide-react'
-import type { Student } from './main'
-import { Dialog } from './Dialog'
+import { createSession, type Credentials, type Student } from '../../api/session'
+import { Dialog } from '../../components/dialog'
 import './login.css'
 
 const demo = { account: 'star', password: '123456' }
@@ -12,7 +12,7 @@ interface Props {
   initialError: string
 }
 
-export function Login({ onLogin, initialError }: Props) {
+export function LoginPage({ onLogin, initialError }: Props) {
   const [account, setAccount] = useState(() => localStorage.getItem(rememberedKey) ?? '')
   const [password, setPassword] = useState('')
   const [remember, setRemember] = useState(Boolean(account))
@@ -30,20 +30,15 @@ export function Login({ onLogin, initialError }: Props) {
     void login({ account: account.trim(), password })
   }
 
-  async function login(credentials: typeof demo) {
+  async function login(credentials: Credentials) {
     try {
       setBusy(true)
       setError('')
-      const response = await fetch('/api/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(credentials),
-      })
-      if (!response.ok) {
-        setError(response.status === 401 ? '账号或密码不对，请再试一次' : '登录失败，请稍后再试')
+      const student = await createSession(credentials)
+      if (!student) {
+        setError('账号或密码不对，请再试一次')
         return
       }
-      const student: Student = await response.json()
       if (remember) localStorage.setItem(rememberedKey, credentials.account)
       else localStorage.removeItem(rememberedKey)
       onLogin(student)
