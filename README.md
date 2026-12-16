@@ -4,7 +4,7 @@
 
 ## 一键启动
 
-准备 Bash、Node.js 22.12+、npm、uv 和 curl。后端使用 Python 3.11+，可由 uv 自动安装。首次安装依赖需要联网。
+准备 Bash、Node.js 22（最低 22.12.0）、npm、uv 和 curl。后端使用 Python 3.11+，可由 uv 自动安装。首次安装依赖需要联网。
 
 在仓库根目录运行以下命令。
 
@@ -12,7 +12,7 @@
 ./start.sh
 ```
 
-脚本会同步 Python 环境，首次启动或前端依赖清单更新时执行 `npm ci`，然后依次启动 FastAPI 和 Vite。看到「星芽学园已启动」后打开 [学习网页](http://127.0.0.1:5173/)，点击「一键体验」，或用账号 `star` 和密码 `123456` 登录。后端的 [接口文档](http://127.0.0.1:8000/docs) 可单独访问。
+脚本会同步 Python 环境、检查前端依赖，然后依次启动 FastAPI 和 Vite。看到「星芽学园已启动」后打开 [学习网页](http://127.0.0.1:5173/)，点击「一键体验」，或用账号 `star` 和密码 `123456` 登录。后端的 [接口文档](http://127.0.0.1:8000/docs) 可单独访问。
 
 前端开发服务器将 `/api` 请求转发到后端。前端代码改动会触发热更新，修改 `backend/app` 内的 Python 文件会重启后端并清空内存会话。按 `Ctrl+C` 同时停止两个服务。
 
@@ -21,6 +21,14 @@
 ```sh
 FRONTEND_PORT=5174 BACKEND_PORT=8001 ./start.sh
 ```
+
+### Node.js 与原生依赖
+
+根目录的 `.nvmrc` 指定 Node.js 22，`frontend/package.json` 中的 `engines.node` 限定版本范围。使用 nvm 时，可在仓库根目录执行 `nvm install && nvm use`。Apple Silicon 上也可通过 `brew install node@22` 安装。启动脚本优先使用 `/opt/homebrew/opt/node@22/bin`，再查找 PATH 和 Intel Homebrew 中的兼容版本，仅调整本次启动的环境。
+
+脚本把操作系统、Node.js 进程架构和版本记录在 `frontend/node_modules/.xingya-runtime`。首次运行、运行环境变化、依赖清单更新，或 Vite、Rolldown、TypeScript 校验失败时，脚本会执行一次 `npm ci --include=dev --include=optional`，再校验依赖。重装后仍然失败会在启动服务前退出。请保留 `frontend/package-lock.json`。
+
+手动运行下方的构建和测试命令时，请用 `node -p "[process.platform, process.arch, process.version]"` 核对当前终端与启动脚本打印的环境是否一致。若使用 Apple Silicon 上的 Homebrew 版本，可以在当前终端执行 `export PATH="/opt/homebrew/opt/node@22/bin:$PATH"`。
 
 ## 目录结构
 

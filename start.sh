@@ -8,8 +8,10 @@ frontend_pid=''
 
 main() {
   cd "$(dirname "${BASH_SOURCE[0]}")"
+  select_project_node
   check_environment
-  install_dependencies
+  (cd backend && UV_PROJECT_ENVIRONMENT=.venv uv sync --frozen)
+  (cd frontend && prepare_frontend)
 
   trap stop_services EXIT
   trap 'exit 130' INT
@@ -30,11 +32,31 @@ main() {
   monitor_services
 }
 
+select_project_node() {
+  local major candidate version
+  major=$(<.nvmrc)
+  # Apple Silicon 上的 PATH 可能优先指向通过 Rosetta 运行的 Node.js。
+  while IFS= read -r candidate; do
+    [[ -x "$candidate" ]] || continue
+    version=$("$candidate" --version 2>/dev/null) || continue
+    if [[ "$version" =~ ^v${major}\.([0-9]+)\.[0-9]+$ ]] && (( BASH_REMATCH[1] >= 12 )); then
+      export PATH="${candidate%/*}:$PATH"
+      return 0
+    fi
+  done < <(
+    printf '%s\n' "/opt/homebrew/opt/node@$major/bin/node"
+    type -ap node || true
+    printf '%s\n' "/usr/local/opt/node@$major/bin/node"
+  )
+  echo "需要 Node.js ${major}.12.0 或更高的 ${major}.x 版本。请在项目根目录执行 nvm install && nvm use，或安装 node@${major}。" >&2
+  return 1
+}
+
 check_environment() {
   local tool port
-  for tool in node npm uv curl; do
+  for tool in npm uv curl; do
     if ! command -v "$tool" >/dev/null; then
-      echo "缺少 $tool，请先安装后再启动。" >&2
+      echo "缺少 ${tool}，请先安装后再启动。" >&2
       return 1
     fi
   done
@@ -54,12 +76,36 @@ check_environment() {
   done
 }
 
-install_dependencies() {
-  (cd backend && UV_PROJECT_ENVIRONMENT=.venv uv sync --frozen)
-  local installed=frontend/node_modules/.package-lock.json
-  if [[ ! -x frontend/node_modules/.bin/vite || frontend/package-lock.json -nt "$installed" || frontend/package.json -nt "$installed" ]]; then
-    npm ci --prefix frontend --no-audit --no-fund
+prepare_frontend() {
+  local runtime stamp=node_modules/.xingya-runtime
+  runtime=$(node -p '[process.platform, process.arch, process.version].join(" ")')
+  echo "前端运行环境  $runtime"
+
+  if [[ ! -f "$stamp" || "$(<"$stamp")" != "$runtime" ]]; then
+    echo "首次启动或运行环境变化，正在安装匹配的前端依赖。"
+  elif [[ package-lock.json -nt "$stamp" || package.json -nt "$stamp" ]]; then
+    echo "前端依赖清单已更新，正在同步依赖。"
+  elif verify_frontend >/dev/null 2>&1; then
+    return 0
+  else
+    echo "前端依赖校验失败，正在自动修复一次。"
   fi
+
+  if ! npm ci --include=dev --include=optional --no-audit --no-fund; then
+    echo "前端依赖安装失败，请检查上方 npm 日志。" >&2
+    return 1
+  fi
+  if ! verify_frontend; then
+    echo "重装后 Vite、Rolldown 或 TypeScript 仍不可用。请检查 npm 的平台配置和原生包下载日志（${runtime}）。" >&2
+    return 1
+  fi
+  printf '%s\n' "$runtime" > "$stamp"
+}
+
+verify_frontend() {
+  [[ -x node_modules/.bin/vite ]] &&
+    node --input-type=module -e "import 'rolldown'; import 'vite'" &&
+    node node_modules/.bin/tsc --version >/dev/null
 }
 
 wait_until_ready() {
