@@ -1,17 +1,14 @@
 import { useState } from 'react'
-import { BookX, ChevronDown, ChevronRight, ClipboardCheck, LogOut, NotebookPen, PieChart, Star } from 'lucide-react'
+import { BookX, ChevronDown, ChevronRight, ClipboardCheck, LogOut, NotebookPen, PieChart, Star, UsersRound } from 'lucide-react'
 import type { Student } from '../../api/session'
 import { Dialog } from '../../components/dialog'
 import { countToday } from '../../features/study/corrections'
 import type { Section } from '../../features/study/lessons'
 import { StudyContent } from '../../features/study/StudyContent'
-import { chinese } from '../../pages/chinese'
-import { english } from '../../pages/english'
-import { math } from '../../pages/math'
+import { ParentSummaryPage } from '../../pages/parent-summary'
+import { subjects, type Subject } from '../../pages/subjects'
 import './school.css'
 
-const subjects = [math, chinese, english] as const
-type Subject = typeof subjects[number]
 const sections = [
   { id: 'mistakes', name: '历史错题', icon: BookX },
   { id: 'practice', name: '最近练习', icon: NotebookPen },
@@ -27,64 +24,74 @@ interface Props {
 }
 
 export function SchoolLayout({ student, onLogout, onExpired, error }: Props) {
-  const [subject, setSubject] = useState<Subject>(math)
+  const [subject, setSubject] = useState<Subject | null>(subjects[0])
   const [section, setSection] = useState<Section>('mistakes')
   const [profileOpen, setProfileOpen] = useState(false)
   const [totalToday, setTotalToday] = useState(countToday)
+
+  function openSubject(item: Subject, page: Section) {
+    setSubject(item)
+    setSection(page)
+  }
 
   return (
     <div className="school">
       <header>
         <div className="header-inner">
           <img className="wordmark" src="/wordmark.svg" alt="星芽学园" />
-          <nav aria-label="学科" className="subjects">
+          <nav aria-label="学科与家长总结" className="subjects">
             {subjects.map(item => {
               const { name, icon: Icon } = item
               return (
-                <button key={name} aria-current={item === subject} onClick={() => {
-                  setSubject(item)
-                  setSection('mistakes')
-                }}>
+                <button key={item.id} data-subject={item.id} aria-current={item === subject}
+                  onClick={() => openSubject(item, 'mistakes')}>
                   <Icon />{name}
                 </button>
               )
             })}
+            <button className="parent-tab" aria-current={subject === null} onClick={() => setSubject(null)}>
+              <UsersRound />家长总结
+            </button>
           </nav>
           <button className="profile" onClick={() => setProfileOpen(true)} aria-label="个人信息">
             <img src="/star.svg" alt="" /> <span>{student.name}</span><ChevronDown size={17} />
           </button>
         </div>
       </header>
-      <div className="workspace">
-        <aside>
-          <nav aria-label={subject.name + '学习菜单'} className="sections paper">
-            {sections.map(({ id, name, icon: Icon }) => (
-              <button key={name} aria-current={id === section} onClick={() => setSection(id)}>
-                <Icon />{name}<ChevronRight className="chevron" size={17} />
-              </button>
-            ))}
-          </nav>
-          <div className="goal paper">
-            <h2>今日目标</h2>
-            <div className="stars" aria-hidden="true">
-              {[1, 2, 3].map(i => <Star key={i} className={i <= totalToday ? 'earned' : ''} />)}
+      {subject ? (
+        <div className="workspace">
+          <aside>
+            <nav aria-label={subject.name + '学习菜单'} className="sections paper">
+              {sections.map(({ id, name, icon: Icon }) => (
+                <button key={name} aria-current={id === section} onClick={() => setSection(id)}>
+                  <Icon />{name}<ChevronRight className="chevron" size={17} />
+                </button>
+              ))}
+            </nav>
+            <div className="goal paper">
+              <h2>今日目标</h2>
+              <div className="stars" aria-hidden="true">
+                {[1, 2, 3].map(i => <Star key={i} className={i <= totalToday ? 'earned' : ''} />)}
+              </div>
+              <p>{totalToday >= 3 ? '目标达成，真棒！' : `三科共订正 ${totalToday} / 3 题`}</p>
             </div>
-            <p>{totalToday >= 3 ? '目标达成，真棒！' : `三科共订正 ${totalToday} / 3 题`}</p>
-          </div>
-        </aside>
-        <main className="study">
-          <StudyContent
-            key={`${subject.id}/${section}`}
-            subject={subject.id}
-            section={section}
-            Page={subject.pages[section]}
-            studentName={student.name}
-            onPractice={() => setSection('mistakes')}
-            onCorrect={() => setTotalToday(countToday())}
-            onExpired={onExpired}
-          />
-        </main>
-      </div>
+          </aside>
+          <main className="study">
+            <StudyContent
+              key={`${subject.id}/${section}`}
+              subject={subject.id}
+              section={section}
+              Page={subject.pages[section]}
+              studentName={student.name}
+              onPractice={() => setSection('mistakes')}
+              onCorrect={() => setTotalToday(countToday())}
+              onExpired={onExpired}
+            />
+          </main>
+        </div>
+      ) : (
+        <ParentSummaryPage studentName={student.name} onViewSummary={item => openSubject(item, 'daily-summary')} />
+      )}
       {profileOpen && (
         <Dialog title="个人信息" onClose={() => setProfileOpen(false)}>
           <p>{student.name} · {student.grade} · 体验账号</p>
