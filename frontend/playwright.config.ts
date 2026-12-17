@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { defineConfig } from '@playwright/test'
 
 export default defineConfig({
@@ -9,6 +10,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
+    env: { XINGYA_PAPER_DIR: resolve('test-results', 'papers') },
     command: 'uv run --frozen uvicorn app.main:app --port 8011',
     cwd: '../backend',
     url: 'http://127.0.0.1:8011',

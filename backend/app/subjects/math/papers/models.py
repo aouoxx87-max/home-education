@@ -1,0 +1,56 @@
+from typing import Annotated, Literal, Self
+
+from pydantic import AfterValidator, BaseModel, Field, model_validator
+
+Coordinate = Annotated[float, Field(ge=0, le=1, strict=True)]
+
+
+def check_area(rect: tuple[float, float, float, float]):
+    left, top, right, bottom = rect
+    if right <= left or bottom <= top:
+        raise ValueError("选框没有面积")
+    return rect
+
+
+Box = Annotated[
+    tuple[Coordinate, Coordinate, Coordinate, Coordinate], AfterValidator(check_area)
+]
+
+
+class Writing(BaseModel):
+    kind: Literal["text", "formula", "option"]
+    text: str = Field(max_length=8000)
+    uncertain: list[int] = Field(default_factory=list)
+
+
+class Figure(BaseModel):
+    kind: Literal["figure"] = "figure"
+    box: Box
+    file: str = ""
+
+
+class Question(BaseModel):
+    number: str = Field(max_length=32)
+    category: Literal["填空题", "选择题", "应用题", "计算题", "判断题", "其他"]
+    box: Box
+    blocks: list[Annotated[Writing | Figure, Field(discriminator="kind")]]
+
+
+class Revision(Question):
+    version: int = Field(ge=0)
+    confirm: bool
+
+    @model_validator(mode="after")
+    def check_content(self) -> Self:
+        if (
+            len(self.blocks) > 300
+            or sum(isinstance(b, Figure) for b in self.blocks) > 30
+        ):
+            raise ValueError("内容过多")
+        if self.confirm and (
+            not self.blocks
+            or not self.number.strip()
+            or any(isinstance(b, Writing) and not b.text.strip() for b in self.blocks)
+        ):
+            raise ValueError("请补全内容再确认")
+        return self
