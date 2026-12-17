@@ -43,7 +43,7 @@ frontend/
     layouts/school/         学科导航、栏目切换和个人信息
     pages/
       login/                登录
-      math/                 数学
+      math/                 数学，含 papers 试卷上传与校对
       chinese/              语文
       english/              英语
       parent-summary/       家长总结
@@ -64,18 +64,28 @@ backend/
 
 ### 学科与子菜单
 
-每个学科下面都有四个独立的子菜单目录。学科标识在前后端统一为 `math`、`chinese`、`english`。
+每个学科显示四个子菜单。数学的第四项是错题上传，语文和英语的第四项是每日总结。家长总结可查看三科各自的每日总结。学科标识在前后端统一为 `math`、`chinese`、`english`。
 
 | 子菜单 | 前端 `frontend/src/pages/<学科>/` | 后端 `backend/app/subjects/<学科>/` | GET 接口 |
 |---|---|---|---|
 | 历史错题 | `mistakes/index.tsx` | `mistakes/__init__.py` | `/api/subjects/<学科>/mistakes` |
 | 最近练习 | `practice/index.tsx` | `practice/__init__.py` | `/api/subjects/<学科>/practice` |
 | 近期考试 | `exams/index.tsx` | `exams/__init__.py` | `/api/subjects/<学科>/exams` |
+| 数学错题上传 | `math/papers/index.tsx` | `math/papers/` | `/api/subjects/math/papers` |
 | 每日总结 | `daily-summary/index.tsx` | `daily_summary/__init__.py` | `/api/subjects/<学科>/daily-summary` |
 
 - 前端在各学科的 `index.ts` 注册页面，`layouts/school/` 负责学科和子菜单切换。页面专用内容放在对应子菜单中，通用界面与订正逻辑放在 `features/study/`。
-- 后端在各学科的 `__init__.py` 汇总四个子菜单路由，`data.py` 存放该学科的示例题库。同一学科中的题号必须唯一，修改题干时保留原题号以关联订正记录。
+- 后端在各学科的 `__init__.py` 汇总学科路由，`data.py` 存放该学科的示例题库。同一学科中的题号必须唯一，修改题干时保留原题号以关联订正记录。
 - 学习接口需要登录。每日总结接受当天已订正的题号，例如 `GET /api/subjects/math/daily-summary?solved=1&solved=3`。不传题号时返回空记录。
+
+### 数学试卷
+
+一键体验后打开「数学 → 错题上传」，选择或拖入一张 JPG、PNG 试卷（单页，最大 16 MB、2400 万像素），点击缩略图可放大查看。文字方向有误时先旋转。识别完成后从结果页开始校对，也可以稍后通过「最近上传」继续。
+
+- 后端在本机使用 OpenCV 校正照片，使用 RapidOCR 的 ONNX 模型识别印刷体。分题优先使用阿拉伯数字题号和栏位，支持常见算式、简单分数、字母选项及轮廓清楚的插图。无题号时按行距估算。复杂排版、手写、模糊照片、复杂公式和多幅相邻图可能漏识别或分错题。高亮提示基于模型置信度，仍需核对原图。
+- 拖动左侧题框及四角调整位置。右侧可编辑题号、题型和内容块，用拖动或上下箭头排序，重新裁剪时在左侧框选配图。点击「保存草稿」或切换题目保存改动，确认后才计入校对进度。直接刷新或跳转学科前请先保存草稿。
+- 原卷、校正图和裁图按文件存储，SQLite 保存试卷和题目。默认目录为 `~/.xingya/papers`，可用 `XINGYA_PAPER_DIR` 指向独立目录。每个数据目录仅供一个后端进程使用。重启后中断的任务可手动重试。相同图片和旋转角度在同一试卷库中复用已有结果。
+- 体验账号共用，读取试卷还需要当前浏览器的 `paper_library` HttpOnly Cookie。退出并重新登录后仍能恢复，换浏览器或清除 Cookie 后无法从页面找回。不要在公共设备上上传个人资料。并行预览时可设置不同的 `XINGYA_SESSION_COOKIE`，以免同一主机的不同端口覆盖登录会话。
 
 ## 本地预览构建产物
 
@@ -95,7 +105,7 @@ uv run --frozen uvicorn app.main:app --host 127.0.0.1 --port 8000
 - 历史错题支持按知识点、掌握状态筛选。最近练习和近期考试可以展开查看对应错题。订正后可看解析，每日总结列出本学科当天订正的题目。
 - 示例数据位于 `backend/app/subjects/<学科>/data.py`。每科有 6 道题，其中 2 道预设为已掌握。练习和考试日期相对于浏览当天生成。
 - 订正日期和可选的账号名仅保存在当前浏览器的 localStorage 中。订正记录按学科和题号区分，加载旧题目时会迁移以前按题干保存的记录。退出后保留，清除该站点数据可重置。请勿在体验页输入个人密码或学生资料。
-- 后端仅提供一个公开体验账号。会话使用 HttpOnly Cookie 和单进程内存，12 小时后或后端重启后失效。真实学生账号、学习数据持久化和跨设备同步尚未接入。
+- 后端仅提供一个公开体验账号。会话使用 HttpOnly Cookie 和单进程内存，12 小时后或后端重启后失效。真实学生账号和跨设备同步尚未接入。数学试卷与示例题库分别保存，校对不会计入当天的错题订正。
 
 两张原创场景插画的生成记录见 [插画说明](docs/illustrations.md)。
 
