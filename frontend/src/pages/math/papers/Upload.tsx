@@ -1,0 +1,103 @@
+import { useEffect, useRef, useState } from 'react'
+import { ArrowRight, ChevronRight, CloudUpload, FileText, RotateCw, Trash2 } from 'lucide-react'
+import { message, request, type Paper, type Recent } from '../../../api/papers'
+import { Dialog } from '../../../components/dialog'
+import { StudyBanner } from '../../../features/study/StudyBanner'
+
+interface Props {
+  onExpired: () => void
+  open: (paper: Paper, resume: boolean) => void
+}
+
+export function Upload({ open, onExpired }: Props) {
+  const [recent, setRecent] = useState<Recent[]>()
+  const [file, setFile] = useState<File>()
+  const [enlarged, setEnlarged] = useState(false)
+  const [url, setUrl] = useState('')
+  const [rotation, setRotation] = useState(0)
+  const [dragging, setDragging] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const input = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!file) return
+    const preview = URL.createObjectURL(file)
+    setUrl(preview)
+    return () => URL.revokeObjectURL(preview)
+  }, [file])
+
+  useEffect(() => {
+    request<Recent[]>('').then(setRecent).catch(e => setError(message(e, onExpired)))
+  }, [onExpired])
+
+  function choose(next?: File) {
+    setDragging(false)
+    setRotation(0)
+    setError('')
+    setFile(undefined)
+    if (!next) return
+    if (!['image/jpeg', 'image/png'].includes(next.type)) return setError('请选择 JPG 或 PNG 图片')
+    if (next.size > 16 * 1024 * 1024) return setError('图片不能超过 16 MB')
+    setFile(next)
+  }
+
+  async function start(id?: string) {
+    try {
+      setBusy(true)
+      setError('')
+      const resume = !!id
+      if (!id && file) {
+        const body = new FormData()
+        body.append('file', file)
+        id = (await request<{ id: string }>('?rotation=' + rotation, { method: 'POST', body })).id
+      }
+      open(await request<Paper>('/' + id), resume)
+    } catch (e) {
+      setError(message(e, onExpired))
+      setBusy(false)
+    }
+  }
+
+  return <>
+    <StudyBanner title="错题上传" description="上传整张试卷，自动拆分成一道道题。" />
+    <section className="paper sheet upload">
+      <div className="bar"><h2>上传试卷</h2><p>支持 JPG、PNG</p></div>
+      <input ref={input} hidden type="file" accept="image/jpeg,image/png" aria-label="试卷图片"
+        onChange={e => { choose(e.target.files?.[0]); e.target.value = '' }} />
+      <button className={'dropzone' + (dragging ? ' over' : '')} onClick={() => input.current?.click()} disabled={busy}
+        onDragOver={e => { e.preventDefault(); setDragging(true) }} onDragLeave={() => setDragging(false)}
+        onDrop={e => { e.preventDefault(); choose(e.dataTransfer.files[0]) }}>
+        <CloudUpload /><u>选择图片</u> 或拖拽到这里
+      </button>
+      {file && <div className="bar attachment">
+        <button aria-label="放大预览" onClick={() => setEnlarged(true)}>
+          <img alt="试卷预览" src={url} style={{ transform: 'rotate(' + rotation + 'deg)' }} />
+        </button>
+        {enlarged && <Dialog title="试卷预览" onClose={() => setEnlarged(false)}>
+          <img alt="整张试卷" className="full-page" src={url} style={{ transform: 'rotate(' + rotation + 'deg)' }} />
+        </Dialog>}
+        <div className="filename"><h3>{file.name}</h3><p>第 1 页 · {Math.ceil(file.size / 1024)} KB</p></div>
+        <button className="outlined" disabled={busy} onClick={() => setRotation((rotation + 90) % 360)}><RotateCw />旋转</button>
+        <button className="outlined" disabled={busy} onClick={() => choose()}><Trash2 />删除</button>
+      </div>}
+      {error && <p role="alert">{error}</p>}
+      <div className="bar"><p>识别后自动保存，可稍后校对</p>
+        <button disabled={!file || busy || !recent} className="primary" onClick={() => start()}>
+          {busy ? '正在打开' : '开始识别'}<ArrowRight />
+        </button>
+      </div>
+    </section>
+    <section className="paper sheet recent">
+      <h2>最近上传</h2>
+      {!recent && !error && <p>正在加载…</p>}
+      {!recent && error && <button className="outlined" onClick={() => location.reload()}>重新加载</button>}
+      {recent?.length === 0 && <p>还没有上传试卷</p>}
+      {recent?.map(item => <button disabled={busy} className="bar" key={item.id} onClick={() => start(item.id)}>
+        <FileText />
+        <span><strong>{item.name}</strong><small>{item.total} 题 · {item.pending} 题待校对</small></span>
+        {item.stage === 'failed' ? '识别失败' : item.stage !== 'ready' ? '查看进度' : item.pending ? '继续校对' : '查看结果'}<ChevronRight />
+      </button>)}
+    </section>
+  </>
+}

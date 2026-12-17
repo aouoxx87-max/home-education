@@ -48,7 +48,7 @@ test('三门学科的四个栏目均加载对应接口和题目', async ({ page 
   ]) {
     await page.getByRole('button', { name: subject }).click()
     const menu = page.getByRole('navigation', { name: subject + '学习菜单' })
-    await expect(menu.getByRole('button')).toHaveText(['历史错题', '最近练习', '近期考试', '每日总结'])
+    await expect(menu.getByRole('button')).toHaveText(['历史错题', '最近练习', '近期考试', slug === 'math' ? '错题上传' : '每日总结'])
     await expect(page.getByRole('listitem')).toHaveCount(6)
     await expect(page.getByText(question)).toBeVisible()
     for (const section of ['最近练习', '近期考试']) {
@@ -62,7 +62,11 @@ test('三门学科的四个栏目均加载对应接口和题目', async ({ page 
       await expect(page.getByRole('dialog')).toBeVisible()
       await page.getByRole('button', { name: '关闭' }).click()
     }
-    await menu.getByText('每日总结').click()
+    if (slug === 'math') {
+      await menu.getByText('错题上传').click()
+      await expect(page.getByText('最近上传')).toBeVisible()
+      await openMathSummary(page)
+    } else await menu.getByText('每日总结').click()
     await page.getByText('查看历史错题').click()
     await expect(page.getByRole('heading', { name: '历史错题' })).toBeVisible()
     for (const path of ['mistakes', 'practice', 'exams', 'daily-summary']) {
@@ -70,6 +74,11 @@ test('三门学科的四个栏目均加载对应接口和题目', async ({ page 
     }
   }
 })
+
+async function openMathSummary(page: Page) {
+  await page.getByRole('button', { name: '家长总结' }).click()
+  await page.locator('.subject-row').filter({ hasText: '数学' }).click()
+}
 
 test('按知识点筛选，订正后同步到已掌握、今日目标和每日总结', async ({ page }) => {
   await openSchool(page)
@@ -86,7 +95,7 @@ test('按知识点筛选，订正后同步到已掌握、今日目标和每日�
   await expect(page.getByRole('listitem')).toHaveCount(1)
   await expect(page.getByText('三科共订正 1 / 3 题')).toBeVisible()
   await page.reload()
-  await page.getByRole('button', { name: '每日总结' }).click()
+  await openMathSummary(page)
   await expect(page.getByRole('listitem')).toContainText('36 + 24')
   await page.getByText('已掌握').click()
   await expect(dialog).toContainText('先算除法')
@@ -121,7 +130,8 @@ test('迁移旧订正记录，分科保存同一题号的进度', async ({ page 
   await expect(page.getByText('三科共订正 2 / 3 题')).toBeVisible()
   for (const [subject, prompt] of [['语文', '假期'], ['数学', '36 + 24']]) {
     await page.getByRole('button', { name: subject }).click()
-    await page.getByRole('button', { name: '每日总结' }).click()
+    if (subject === '数学') await openMathSummary(page)
+    else await page.getByRole('button', { name: '每日总结' }).click()
     await expect(page.getByRole('listitem')).toHaveCount(1)
     await expect(page.getByRole('listitem')).toContainText(prompt)
   }
