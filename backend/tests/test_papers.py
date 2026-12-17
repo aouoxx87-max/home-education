@@ -49,7 +49,8 @@ def wait_for(client, path, stage):
 def test_real_ocr_and_revision(student):
     data = sheet()
     files = {"file": ("试卷.png", data)}
-    result = student.post(BASE, files=files).json()
+    assert student.post(BASE + "?rotation=37", files=files).status_code == 422
+    result = student.post(BASE + "?rotation=0", files=files).json()
     path = BASE + "/" + result["id"]
     assert student.post(BASE, files=files).json() == result
     paper = wait_for(student, path, "ready")

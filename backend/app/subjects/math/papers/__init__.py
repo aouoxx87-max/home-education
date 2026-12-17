@@ -3,7 +3,7 @@ import io
 import secrets
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import uuid4
 
 from fastapi import (
@@ -12,6 +12,7 @@ from fastapi import (
     Depends,
     HTTPException,
     Path,
+    Query,
     Request,
     Response,
     UploadFile,
@@ -74,7 +75,7 @@ def upload(
     request: Request,
     owner: Owner,
     file: UploadFile,
-    rotation: Literal[0, 90, 180, 270] = 0,
+    rotation: Annotated[int, Query(ge=0, le=270, multiple_of=90)] = 0,
 ):
     data = validate_upload(file)
     digest = hashlib.sha256(data).hexdigest()
