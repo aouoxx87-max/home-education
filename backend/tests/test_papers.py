@@ -1,12 +1,14 @@
 import io
 import time
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw, ImageFont
 
 from app.main import app
 from app.subjects.math.papers import storage
+from app.subjects.math.papers.recognition import divide, recognize
 
 BASE = "/api/subjects/math/papers"
 
@@ -114,3 +116,17 @@ def test_retry_after_interrupted_save(student, monkeypatch):
     student.post(path + "/retry")
     student.post(path + "/retry")
     assert len(wait_for(student, path, "ready")["questions"]) == 3
+
+
+def test_stacked_fraction_in_reading_order():
+    sheet = Image.new("RGB", (1000, 450), "white")
+    d = ImageDraw.Draw(sheet)
+    font = ImageFont.load_default(52)
+    d.text((70, 155), "1.   18 +", font=font, fill="black")
+    d.text((342, 155), "= (    )", font=font, fill="black")
+    d.line((251, 182, 310, 182), fill="black", width=4)
+    for top, num in ((130, "2"), (199, "5")):
+        d.text((268, top), num, font=ImageFont.load_default(40), fill="black")
+    page = np.array(sheet)
+    q = recognize(page, divide(page)[0])
+    assert "2/5" in [block.text for block in q.blocks if block.kind == "formula"]

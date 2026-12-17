@@ -31,6 +31,12 @@ class Region:
     text: str = ""
     scores: tuple[float, ...] = ()
 
+    @property
+    def line_top(self):
+        if self.crop is None and self.text:
+            return self.y + (self.bottom - self.y) // 4
+        return self.y
+
     def relative(self, page, pad=0) -> Box:
         h, w = page.shape[:2]
         return (
@@ -63,7 +69,12 @@ def divide(page: np.ndarray) -> list[Group]:
     if not parts:
         raise ValueError("没有可读区域")
     unit = max(6, int(np.median([p.bottom - p.y for p in parts])))
-    parts = attach_diagrams(page, parts, unit)
+    contours, _ = cv2.findContours(
+        ink(page), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+    )
+    shapes = [cv2.boundingRect(c) for c in contours]
+    parts = attach_diagrams(page, parts, unit, shapes)
+    parts = attach_fractions(page, parts, unit, shapes)
     # 先读靠近栏首的候选题号，选项、续行等随题识别。
     heads = [
         p
@@ -97,13 +108,50 @@ def read(items: list[Region], prefix=False):
         region.scores = tuple(details[-1])
 
 
-def attach_diagrams(page, parts, unit):
-    contours, _ = cv2.findContours(
-        ink(page), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
-    )
+def attach_fractions(page, parts, unit, shapes):
+    # 通用行识别会跳过竖排分数，单独读取分数线上下的数字。
+    digits = [
+        (x, y, w, h)
+        for x, y, w, h in shapes
+        if 0.3 * unit < h < 1.15 * unit and w < unit
+    ]
+    for x, y, w, h in shapes:
+        if not 0.5 * unit < w < 2.5 * unit or h > 0.16 * unit or w < 6 * h:
+            continue
+        nearby = [
+            (t, t + b)
+            for l, t, a, b in digits
+            if x <= l and l + a <= x + w and abs(t + b / 2 - y) < unit
+        ]
+        above = [t for t, b in nearby if b <= y]
+        below = [b for t, b in nearby if t >= y + h]
+        if not above or not below:
+            continue
+        top = max(0, min(above) - 4)
+        bottom = min(page.shape[0], max(below) + 4)
+        crops = [page[top:y, x : x + w], page[y + h : bottom, x : x + w]]
+        values, _ = engine().text_rec(crops, return_word_box=True)
+        if not all(s.isdecimal() and prob > 0.65 for s, prob, _ in values):
+            continue
+        num, den = values
+        scores = (*num[2][-1], 1, *den[2][-1])
+        parts = [
+            p
+            for p in parts
+            if not (
+                x <= (p.x + p.right) / 2 <= x + w
+                and top <= (p.y + p.bottom) / 2 <= bottom
+            )
+        ]
+        parts.append(
+            Region(x, top, x + w, bottom, text=f"{num[0]}/{den[0]}", scores=scores)
+        )
+    return parts
+
+
+def attach_diagrams(page, parts, unit, shapes):
     h, w = page.shape[:2]
-    for contour in contours:
-        x, y, a, b = cv2.boundingRect(contour)
+    for x, y, a, b in shapes:
         if a < 2 * unit or b < 1.6 * unit or a * b > w * h * 0.55:
             continue
         diagram = Region(x, y, x + a, y + b)
@@ -130,8 +178,8 @@ def attach_diagrams(page, parts, unit):
 
 def group_column(page, parts, unit, left, end):
     rows = []
-    for p in sorted(parts, key=lambda p: p.y):
-        if not rows or p.y - rows[-1][0].y > unit * 0.48:
+    for p in sorted(parts, key=lambda p: p.line_top):
+        if not rows or p.line_top - rows[-1][0].line_top > unit * 0.48:
             rows.append([])
         rows[-1].append(p)
     for row in rows:
@@ -174,7 +222,7 @@ def recognize(page: np.ndarray, group: Group) -> Question:
         head.scores = head.scores[number.end() :]
     blocks = []
     for part in group.parts:
-        if part.crop is None:
+        if part.crop is None and not part.text:
             blocks.append(Figure(box=part.relative(page, 8)))
         elif part.text.strip():
             blocks.extend(parse_line(part))
@@ -201,7 +249,7 @@ def recognize(page: np.ndarray, group: Group) -> Question:
 
 
 def parse_line(part: Region):
-    text = part.text
+    text = re.sub(r"(?<=[\u4e00-\u9fff])°$", "。", part.text).replace("（)", "（）")
     options = [m.start() for m in OPTION.finditer(text)]
     pieces = []
     start = 0
