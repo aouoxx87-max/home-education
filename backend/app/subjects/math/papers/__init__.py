@@ -3,7 +3,7 @@ import io
 import secrets
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import (
@@ -20,6 +20,7 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from PIL import Image
 
+from . import bank
 from .images import save_figures
 from .models import Revision
 from .storage import database, detail, initialize, owned, process, root
@@ -61,8 +62,8 @@ def recent(owner: Owner):
         rows = db.execute(
             """
             SELECT p.id,p.name,p.stage,p.created,COUNT(q.position) AS total,
-                   COUNT(q.position) FILTER (WHERE q.confirmed=0) AS pending
-            FROM papers p LEFT JOIN questions q ON p.id=q.paper
+                   COUNT(q.position) FILTER (WHERE v.confirmed=0) AS pending
+            FROM papers p LEFT JOIN bank_questions q ON p.id=q.paper LEFT JOIN question_versions v ON v.question_id=q.id AND v.revision=(SELECT MAX(revision) FROM question_versions WHERE question_id=q.id)
             WHERE p.owner=? GROUP BY p.id ORDER BY p.rowid DESC
         """,
             (owner,),
@@ -75,14 +76,17 @@ def upload(
     request: Request,
     owner: Owner,
     file: UploadFile,
+    mode: Literal["single", "page"] = "page",
     rotation: Annotated[int, Query(ge=0, le=270, multiple_of=90)] = 0,
 ):
     data = validate_upload(file)
-    digest = hashlib.sha256(data).hexdigest()
+    digest = hashlib.sha256(
+        (b"single:" if mode == "single" else b"") + data
+    ).hexdigest()
     paper_id = uuid4().hex
     with database() as db:
         inserted = db.execute(
-            "INSERT OR IGNORE INTO papers(id,owner,digest,name,size,rotation) VALUES(?,?,?,?,?,?)",
+            "INSERT OR IGNORE INTO papers(id,owner,digest,name,size,rotation,mode) VALUES(?,?,?,?,?,?,?)",
             (
                 paper_id,
                 owner,
@@ -90,6 +94,7 @@ def upload(
                 (file.filename or "试卷")[:200],
                 len(data),
                 rotation,
+                mode,
             ),
         )
         if not inserted.rowcount:
@@ -137,8 +142,6 @@ def retry(request: Request, owner: Owner, paper_id: PaperId):
             "UPDATE papers SET stage='correct',boxes='[]',error='' WHERE id=? AND stage='failed'",
             (paper_id,),
         )
-        if reset.rowcount:
-            db.execute("DELETE FROM questions WHERE paper=?", (paper_id,))
     if reset.rowcount:
         request.app.state.paper_pool.submit(process, paper_id, paper["rotation"])
     return {"id": paper_id}
@@ -171,20 +174,25 @@ def revise(owner: Owner, paper_id: PaperId, position: int, revision: Revision):
         paper = owned(db, owner, paper_id)
         if paper["stage"] != "ready":
             raise HTTPException(409, "请等待识别完成")
-        update = db.execute(
-            """UPDATE questions SET version=version+1,confirmed=?
-            WHERE paper=? AND position=? AND version=?""",
-            (revision.confirm, paper_id, position, revision.version),
-        )
-        if not update.rowcount:
-            raise HTTPException(409, "题目已更新，请重新打开试卷")
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT q.id,v.revision "
+            + bank.LATEST
+            + " WHERE q.library=? AND q.paper=? AND q.position=?",
+            (owner, paper_id, position),
+        ).fetchone()
+        if not row or row["revision"] != revision.version:
+            raise HTTPException(409, "题目已更新，请保留修改，重新打开后核对")
         save_figures(root() / paper_id, revision)
-        db.execute(
-            "UPDATE questions SET content=? WHERE paper=? AND position=?",
-            (
-                revision.model_dump_json(exclude={"version", "confirm"}),
-                paper_id,
-                position,
-            ),
-        )
+        try:
+            bank.snapshot(
+                db,
+                root() / paper_id,
+                row["id"],
+                revision.version + 1,
+                revision.confirm,
+                revision.model_dump(exclude={"version", "confirm"}),
+            )
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
     return detail(owner, paper_id)

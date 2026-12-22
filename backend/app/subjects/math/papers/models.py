@@ -2,6 +2,8 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, Field, model_validator
 
+from .documents import Geometry
+
 Coordinate = Annotated[float, Field(ge=0, le=1, strict=True)]
 
 
@@ -18,7 +20,7 @@ Box = Annotated[
 
 
 class Writing(BaseModel):
-    kind: Literal["text", "formula", "option"]
+    kind: Literal["text", "formula", "option", "subquestion"]
     text: str = Field(max_length=8000)
     uncertain: list[int] = Field(default_factory=list)
 
@@ -37,6 +39,12 @@ class Question(BaseModel):
 
 
 class Revision(Question):
+    topic: str = Field(default="", max_length=64)
+    answers: dict[str, Annotated[str, Field(max_length=180)]] = Field(
+        default_factory=dict, max_length=100
+    )
+    explanation: str = Field(default="", max_length=4000)
+    geometry: Geometry | None = None
     version: int = Field(ge=0)
     confirm: bool
 

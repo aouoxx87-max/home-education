@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from . import bank
 from .images import correct, save_figures
 from .recognition import divide, recognize
 
@@ -34,12 +35,8 @@ def initialize():
                 boxes TEXT DEFAULT '[]', error TEXT DEFAULT '',
                 UNIQUE(owner,digest,rotation)
             );
-            CREATE TABLE IF NOT EXISTS questions(
-                paper TEXT REFERENCES papers(id), position INTEGER NOT NULL,
-                content TEXT NOT NULL, confirmed INTEGER DEFAULT 0, version INTEGER DEFAULT 0,
-                PRIMARY KEY(paper,position)
-            );
         """)
+        bank.migrate(db, root())
         db.execute(
             "UPDATE papers SET stage='failed',error='识别中断，请重试' WHERE stage NOT IN ('ready','failed')"
         )
@@ -47,7 +44,7 @@ def initialize():
 
 def owned(db, owner, paper_id):
     row = db.execute(
-        "SELECT id,name,size,rotation,created,stage,boxes,error FROM papers WHERE id=? AND owner=?",
+        "SELECT id,name,size,rotation,created,stage,boxes,error,mode FROM papers WHERE id=? AND owner=?",
         (paper_id, owner),
     ).fetchone()
     if row is None:
@@ -60,17 +57,12 @@ def detail(owner, paper_id):
         db.execute("BEGIN")
         paper = owned(db, owner, paper_id)
         rows = db.execute(
-            "SELECT * FROM questions WHERE paper=? ORDER BY position", (paper_id,)
+            "SELECT q.position,v.* "
+            + bank.LATEST
+            + " WHERE q.paper=? AND q.library=? ORDER BY position",
+            (paper_id, owner),
         )
-        questions = [
-            dict(
-                **json.loads(q["content"]),
-                position=q["position"],
-                version=q["version"],
-                confirmed=bool(q["confirmed"]),
-            )
-            for q in rows
-        ]
+        questions = [bank.review_row(q) for q in rows]
         return {**paper, "boxes": json.loads(paper["boxes"]), "questions": questions}
 
 
@@ -86,14 +78,23 @@ def process(paper_id: str, rotation: int):
                 "UPDATE papers SET stage='read',boxes=? WHERE id=?",
                 (json.dumps([g.box for g in groups]), paper_id),
             )
+        with database() as db:
+            owner = db.execute(
+                "SELECT owner FROM papers WHERE id=?", (paper_id,)
+            ).fetchone()[0]
+            existing = {
+                r[0]
+                for r in db.execute(
+                    "SELECT position FROM bank_questions WHERE paper=?", (paper_id,)
+                )
+            }
         for i, group in enumerate(groups):
+            if i in existing:
+                continue
             question = recognize(page, group)
             save_figures(folder, question)
             with database() as db:
-                db.execute(
-                    "INSERT INTO questions(paper,position,content) VALUES(?,?,?)",
-                    (paper_id, i, question.model_dump_json()),
-                )
+                bank.new_source(db, root(), owner, paper_id, i, question.model_dump())
         with database() as db:
             db.execute("UPDATE papers SET stage='ready' WHERE id=?", (paper_id,))
     except Exception:
