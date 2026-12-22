@@ -89,6 +89,8 @@ def test_real_ocr_and_revision(student):
     figure = path + "/files/" + draft["blocks"][1]["file"]
     assert student.get(figure).status_code == 200
     student.cookies.delete("paper_library")
+    assert student.get(BASE).status_code == 401
+    student.post("/api/session", json={"account": "star", "password": "123456"})
     assert student.get(BASE).json() == []
     for url in (path, figure, path + "/files/original"):
         assert student.get(url).status_code == 404

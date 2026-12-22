@@ -1,6 +1,5 @@
 import hashlib
 import io
-import secrets
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
@@ -20,6 +19,9 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from PIL import Image
 
+from app.session.router import SESSION_COOKIE, LIBRARY_COOKIE
+from app.session.service import sessions
+
 from . import bank
 from .images import save_figures
 from .models import Revision
@@ -37,19 +39,17 @@ async def lifespan(app):
 router = APIRouter(prefix="/papers", lifespan=lifespan)
 
 
-def library(response: Response, paper_library: str = Cookie("")) -> str:
-    # 体验账号为所有人共用，另以持久的浏览器凭证隔离试卷。
+def library(
+    response: Response,
+    session: str = Cookie("", alias=SESSION_COOKIE),
+    paper_library: str = Cookie("", alias=LIBRARY_COOKIE),
+) -> str:
     response.headers["Cache-Control"] = "no-store"
-    if not paper_library:
-        paper_library = secrets.token_urlsafe(32)
-        response.set_cookie(
-            "paper_library",
-            paper_library,
-            httponly=True,
-            samesite="strict",
-            max_age=365 * 86400,
-        )
-    return hashlib.sha256(paper_library.encode()).hexdigest()
+    # Both secrets are required. Keep the durable library across a fresh login.
+    owner = hashlib.sha256(paper_library.encode()).hexdigest()
+    if not paper_library or sessions.get(session, (0, ""))[1] != owner:
+        raise HTTPException(401, "试卷库凭证已变更，请重新登录")
+    return owner
 
 
 Owner = Annotated[str, Depends(library)]
