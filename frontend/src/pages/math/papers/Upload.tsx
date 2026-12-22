@@ -13,7 +13,7 @@ export function Upload({ open, onExpired }: Props) {
   const [file, setFile] = useState<File>()
   const [enlarged, setEnlarged] = useState(false)
   const [url, setUrl] = useState('')
-  const [mode,setMode]=useState("page")
+  const [mode, setMode] = useState('page')
   const [rotation, setRotation] = useState(0)
   const [dragging, setDragging] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -28,7 +28,9 @@ export function Upload({ open, onExpired }: Props) {
   }, [file])
 
   useEffect(() => {
-    request<Recent[]>('').then(setRecent).catch(e => setError(message(e, onExpired)))
+    request<Recent[]>('')
+      .then(setRecent)
+      .catch((e) => setError(message(e, onExpired)))
   }, [onExpired])
 
   function choose(next?: File) {
@@ -50,7 +52,9 @@ export function Upload({ open, onExpired }: Props) {
       if (!id && file) {
         const body = new FormData()
         body.append('file', file)
-        id = (await request<{ id: string }>('?rotation=' + rotation+'&mode='+mode, { method: 'POST', body })).id
+        id = (
+          await request<{ id: string }>('?rotation=' + rotation + '&mode=' + mode, { method: 'POST', body })
+        ).id
       }
       open(await request<Paper>('/' + id), resume)
     } catch (e) {
@@ -59,44 +63,116 @@ export function Upload({ open, onExpired }: Props) {
     }
   }
 
-  return <>
-    <section className="paper sheet upload">
-      <div className="bar"><h2>上传错题</h2><label>图片类型　<select aria-label="图片类型" value={mode} onChange={e=>setMode(e.target.value)}><option value="page">一页试卷</option><option value="single">一道题</option></select></label></div>
-      <input ref={input} hidden type="file" accept="image/jpeg,image/png" aria-label="试卷图片"
-        onChange={e => { choose(e.target.files?.[0]); e.target.value = '' }} />
-      <button className={'dropzone' + (dragging ? ' over' : '')} onClick={() => input.current?.click()} disabled={busy}
-        onDragOver={e => { e.preventDefault(); setDragging(true) }} onDragLeave={() => setDragging(false)}
-        onDrop={e => { e.preventDefault(); choose(e.dataTransfer.files[0]) }}>
-        <CloudUpload /><strong>上传一道题或一页试卷</strong><span>选择 JPG 或 PNG 图片，识别后按题自动保存。</span><u>选择图片，或拖到这里</u>
-      </button>
-      {file && <div className="bar attachment">
-        <button aria-label="放大预览" onClick={() => setEnlarged(true)}>
-          <img alt="试卷预览" src={url} style={{ transform: 'rotate(' + rotation + 'deg)' }} />
+  return (
+    <>
+      <section className="paper sheet upload">
+        <div className="bar">
+          <h2>上传错题</h2>
+          <label>
+            图片类型　
+            <select aria-label="图片类型" value={mode} onChange={(e) => setMode(e.target.value)}>
+              <option value="page">一页试卷</option>
+              <option value="single">一道题</option>
+            </select>
+          </label>
+        </div>
+        <input
+          ref={input}
+          hidden
+          type="file"
+          accept="image/jpeg,image/png"
+          aria-label="试卷图片"
+          onChange={(e) => {
+            choose(e.target.files?.[0])
+            e.target.value = ''
+          }}
+        />
+        <button
+          className={'dropzone' + (dragging ? ' over' : '')}
+          onClick={() => input.current?.click()}
+          disabled={busy}
+          onDragOver={(e) => {
+            e.preventDefault()
+            setDragging(true)
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault()
+            choose(e.dataTransfer.files[0])
+          }}
+        >
+          <CloudUpload />
+          <strong>上传一道题或一页试卷</strong>
+          <span>选择 JPG 或 PNG 图片，识别后按题自动保存。</span>
+          <u>选择图片，或拖到这里</u>
         </button>
-        {enlarged && <Dialog title="试卷预览" onClose={() => setEnlarged(false)}>
-          <img alt="整张试卷" className="full-page" src={url} style={{ transform: 'rotate(' + rotation + 'deg)' }} />
-        </Dialog>}
-        <div className="filename"><h3>{file.name}</h3><p>第 1 页 · {Math.ceil(file.size / 1024)} KB</p></div>
-        <button className="outlined" disabled={busy} onClick={() => setRotation((rotation + 90) % 360)}><RotateCw />旋转</button>
-        <button className="outlined" disabled={busy} onClick={() => choose()}><Trash2 />删除</button>
-      </div>}
-      {error && <p role="alert">{error}</p>}
-      <div className="bar"><p>识别后自动保存，可稍后校对</p>
-        <button disabled={!file || busy || !recent} className="primary" onClick={() => start()}>
-          {busy ? '正在打开' : '开始识别'}<ArrowRight />
-        </button>
-      </div>
-    </section>
-    <section className="paper sheet recent">
-      <h2>最近上传</h2>
-      {!recent && !error && <p>正在加载…</p>}
-      {!recent && error && <button className="outlined" onClick={() => location.reload()}>重新加载</button>}
-      {recent?.length === 0 && <p>还没有上传试卷</p>}
-      {recent?.map(item => <button disabled={busy} className="bar" key={item.id} onClick={() => start(item.id)}>
-        <FileText />
-        <span><strong>{item.name}</strong><small>{item.total} 题 · {item.pending} 题待校对</small></span>
-        {item.stage === 'failed' ? '识别失败' : item.stage !== 'ready' ? '查看进度' : item.pending ? '继续校对' : '查看结果'}<ChevronRight />
-      </button>)}
-    </section>
-  </>
+        {file && (
+          <div className="bar attachment">
+            <button aria-label="放大预览" onClick={() => setEnlarged(true)}>
+              <img alt="试卷预览" src={url} style={{ transform: 'rotate(' + rotation + 'deg)' }} />
+            </button>
+            {enlarged && (
+              <Dialog title="试卷预览" onClose={() => setEnlarged(false)}>
+                <img
+                  alt="整张试卷"
+                  className="full-page"
+                  src={url}
+                  style={{ transform: 'rotate(' + rotation + 'deg)' }}
+                />
+              </Dialog>
+            )}
+            <div className="filename">
+              <h3>{file.name}</h3>
+              <p>第 1 页 · {Math.ceil(file.size / 1024)} KB</p>
+            </div>
+            <button className="outlined" disabled={busy} onClick={() => setRotation((rotation + 90) % 360)}>
+              <RotateCw />
+              旋转
+            </button>
+            <button className="outlined" disabled={busy} onClick={() => choose()}>
+              <Trash2 />
+              删除
+            </button>
+          </div>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <div className="bar">
+          <p>识别后自动保存，可稍后校对</p>
+          <button disabled={!file || busy || !recent} className="primary" onClick={() => start()}>
+            {busy ? '正在打开' : '开始识别'}
+            <ArrowRight />
+          </button>
+        </div>
+      </section>
+      <section className="paper sheet recent">
+        <h2>最近上传</h2>
+        {!recent && !error && <p>正在加载…</p>}
+        {!recent && error && (
+          <button className="outlined" onClick={() => location.reload()}>
+            重新加载
+          </button>
+        )}
+        {recent?.length === 0 && <p>还没有上传试卷</p>}
+        {recent?.map((item) => (
+          <button disabled={busy} className="bar" key={item.id} onClick={() => start(item.id)}>
+            <FileText />
+            <span>
+              <strong>{item.name}</strong>
+              <small>
+                {item.total} 题 · {item.pending} 题待校对
+              </small>
+            </span>
+            {item.stage === 'failed'
+              ? '识别失败'
+              : item.stage !== 'ready'
+                ? '查看进度'
+                : item.pending
+                  ? '继续校对'
+                  : '查看结果'}
+            <ChevronRight />
+          </button>
+        ))}
+      </section>
+    </>
+  )
 }

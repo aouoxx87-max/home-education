@@ -35,9 +35,9 @@ test('账号校验、登录帮助、刷新和退出', async ({ page }) => {
   await expect(submit).toBeVisible()
 })
 
-test('三门学科的四个栏目均加载对应接口和题目', async ({ page }) => {
+test('语文和英语各栏目加载对应接口和题目', async ({ page }) => {
   const requests = new Set<string>()
-  page.on('response', response => {
+  page.on('response', (response) => {
     if (response.ok()) requests.add(new URL(response.url()).pathname)
   })
   await openSchool(page)
@@ -47,7 +47,12 @@ test('三门学科的四个栏目均加载对应接口和题目', async ({ page 
   ]) {
     await page.getByRole('button', { name: subject }).click()
     const menu = page.getByRole('navigation', { name: subject + '学习菜单' })
-    await expect(menu.getByRole('button')).toHaveText(['历史错题', '最近练习', '近期考试', slug === 'math' ? '错题上传' : '每日总结'])
+    await expect(menu.getByRole('button')).toHaveText([
+      '历史错题',
+      '最近练习',
+      '近期考试',
+      slug === 'math' ? '错题上传' : '每日总结',
+    ])
     await expect(page.getByRole('listitem')).toHaveCount(6)
     await expect(page.getByText(question)).toBeVisible()
     for (const section of ['最近练习', '近期考试']) {
@@ -77,7 +82,7 @@ async function openMathSummary(page: Page) {
 
 test('按知识点筛选，订正后同步到已掌握、今日目标和每日总结', async ({ page }) => {
   await openSchool(page)
-  await page.getByRole('button',{name:'语文'}).click()
+  await page.getByRole('button', { name: '语文' }).click()
   await page.getByLabel('筛选知识点').selectOption('词语')
   await expect(page.getByRole('listitem')).toHaveCount(2)
   await page.getByText('去订正').first().click()
@@ -91,8 +96,8 @@ test('按知识点筛选，订正后同步到已掌握、今日目标和每日�
   await expect(page.getByRole('listitem')).toHaveCount(1)
   await expect(page.getByText('三科共订正 1 / 3 题')).toBeVisible()
   await page.reload()
-  await page.getByRole('button',{name:'语文'}).click()
-  await page.getByRole('button',{name:'每日总结'}).click()
+  await page.getByRole('button', { name: '语文' }).click()
+  await page.getByRole('button', { name: '每日总结' }).click()
   await expect(page.getByRole('listitem')).toContainText('弯弯的小河')
   await page.getByText('已掌握').click()
   await expect(dialog).toContainText('细长')
@@ -101,7 +106,7 @@ test('按知识点筛选，订正后同步到已掌握、今日目标和每日�
 test('小屏登录、学科导航和订正弹窗无横向溢出', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 })
   await openSchool(page)
-  await page.getByRole('button',{name:'语文'}).click()
+  await page.getByRole('button', { name: '语文' }).click()
   await page.getByRole('button', { name: '开始订正' }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.keyboard.press('Escape')
@@ -115,12 +120,15 @@ test('小屏登录、学科导航和订正弹窗无横向溢出', async ({ page 
 
 test('迁移旧订正记录，分科保存同一题号的进度', async ({ page }) => {
   await page.addInitScript(() => {
-    localStorage.setItem('xingya.solved.计算：36 + 24 ÷ 6 =（　）',
-      new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' }))
+    localStorage.setItem(
+      'xingya.solved.计算：36 + 24 ÷ 6 =（　）',
+      new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' }),
+    )
   })
   await openSchool(page)
   await expect(page.locator('.question-card')).toHaveCount(0)
-  await page.getByText('更多',{exact:true}).click();await page.getByRole('button',{name:'最近练习',exact:true}).click()
+  await page.getByText('更多', { exact: true }).click()
+  await page.getByRole('button', { name: '最近练习', exact: true }).click()
   await expect(page.locator('main summary')).toHaveCount(2)
   await openMathSummary(page)
   await expect(page.getByRole('listitem').first()).toContainText('已掌握')
@@ -130,7 +138,10 @@ test('迁移旧订正记录，分科保存同一题号的进度', async ({ page 
   await page.getByRole('dialog').getByText('jià').click()
   await page.getByText('完成').click()
   await expect(page.getByText('三科共订正 2 / 3 题')).toBeVisible()
-  for (const [subject, prompt] of [['语文', '假期'], ['数学', '36 + 24']]) {
+  for (const [subject, prompt] of [
+    ['语文', '假期'],
+    ['数学', '36 + 24'],
+  ]) {
     await page.getByRole('button', { name: subject }).click()
     if (subject === '数学') await openMathSummary(page)
     else await page.getByRole('button', { name: '每日总结' }).click()
@@ -144,7 +155,7 @@ test('迁移旧订正记录，分科保存同一题号的进度', async ({ page 
 
 test('加载失败可以重试，会话过期后返回登录页', async ({ page }) => {
   await openSchool(page)
-  await page.route('**/subjects/english/mistakes', route => route.fulfill({ status: 503 }), { times: 1 })
+  await page.route('**/subjects/english/mistakes', (route) => route.fulfill({ status: 503 }), { times: 1 })
   await page.getByRole('button', { name: '英语' }).click()
   await page.getByRole('button', { name: '重新加载' }).click()
   await expect(page.getByRole('listitem')).toHaveCount(6)
@@ -156,7 +167,11 @@ test('加载失败可以重试，会话过期后返回登录页', async ({ page 
 
 test('家长总结与三科同级，按科目汇总当天的订正并可查看详情', async ({ page }) => {
   await page.addInitScript(() => {
-    const today = new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
+    const today = new Date().toLocaleDateString('zh-CN', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    })
     localStorage.setItem('xingya.solved.math.1', today)
     localStorage.setItem('xingya.solved.chinese.1', '2000/01/01')
     localStorage.setItem('xingya.solved.english.1', today)
@@ -182,13 +197,15 @@ test('家长总结与三科同级，按科目汇总当天的订正并可查看�
   await expect(page.getByRole('navigation', { name: '语文学习菜单' })).toBeVisible()
 })
 
-
-test('数学不展示预设错题，更多保留练习和考试记录',async({page})=>{
- await openSchool(page)
- for(const name of ['最近练习','近期考试']){
-   await page.getByText('更多',{exact:true}).click();await page.getByRole('button',{name,exact:true}).click()
-   await expect(page.getByRole('heading',{name})).toBeVisible();await expect(page.locator('main summary')).toHaveCount(2)
-   await page.getByRole('button',{name:'数学',exact:true}).click()
- }
- await expect(page.getByText('上传第一道错题')).toBeVisible();await expect(page.getByRole('complementary')).toHaveCount(0)
+test('数学不展示预设错题，更多保留练习和考试记录', async ({ page }) => {
+  await openSchool(page)
+  for (const name of ['最近练习', '近期考试']) {
+    await page.getByText('更多', { exact: true }).click()
+    await page.getByRole('button', { name, exact: true }).click()
+    await expect(page.getByRole('heading', { name })).toBeVisible()
+    await expect(page.locator('main summary')).toHaveCount(2)
+    await page.getByRole('button', { name: '数学', exact: true }).click()
+  }
+  await expect(page.getByText('上传第一道错题')).toBeVisible()
+  await expect(page.getByRole('complementary')).toHaveCount(0)
 })

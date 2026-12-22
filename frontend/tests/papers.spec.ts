@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
 async function image(page: Page, blank = false) {
-  const encoded = await page.evaluate(empty => {
+  const encoded = await page.evaluate((empty) => {
     const canvas = document.createElement('canvas')
     canvas.width = 1000
     canvas.height = 900
@@ -18,7 +18,7 @@ async function image(page: Page, blank = false) {
       ctx.lineWidth = 5
       ctx.strokeRect(300, 620, 340, 180)
     }
-    return canvas.toDataURL('image/jpeg', .96).split(',')[1]
+    return canvas.toDataURL('image/jpeg', 0.96).split(',')[1]
   }, blank)
   return { name: '练习.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(encoded, 'base64') }
 }
@@ -26,7 +26,7 @@ async function image(page: Page, blank = false) {
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
   await page.getByText('一键体验').click()
-  await page.getByRole('link',{name:'上传错题',exact:false}).click()
+  await page.getByRole('link', { name: '上传错题', exact: false }).click()
 })
 
 test('本地识别、分题预览、草稿恢复与逐题确认', async ({ page }) => {
@@ -38,19 +38,24 @@ test('本地识别、分题预览、草稿恢复与逐题确认', async ({ page 
   await expect(page.getByText('开始识别')).toBeDisabled()
   await input.setInputFiles(file)
   await page.getByText('开始识别').click()
-  await expect(page.getByRole('checkbox')).toHaveCount(3,{timeout:30000})
-  await page.getByRole('button',{name:'校对第 1 题'}).click()
+  await expect(page.getByRole('checkbox')).toHaveCount(3, { timeout: 30000 })
+  await page.getByRole('button', { name: '校对第 1 题' }).click()
   await expect(page.locator('.frame')).toHaveCount(3)
-  await page.getByLabel('公式',{exact:true}).fill('45 + 32 =')
-  await page.getByRole('button',{name:'确认校对'}).click()
+  await page.getByLabel('公式', { exact: true }).fill('45 + 32 =')
+  await page.getByRole('button', { name: '确认校对' }).click()
   await page.reload()
-  await page.getByRole('button',{name:'校对第 2 题'}).click()
-  await expect(page.getByLabel('选项',{exact:true})).toHaveCount(3)
-  await page.getByRole('button',{name:'确认校对'}).click()
-  await page.getByRole('button',{name:'校对第 3 题'}).click();await page.getByText('重新裁剪').click();await page.getByText('应用裁剪').click();await page.getByRole('button',{name:'确认校对'}).click()
-  await page.getByRole('link',{name:/返回历史错题/}).click();await page.getByRole('link',{name:'上传错题',exact:false}).click()
-  await input.setInputFiles(file);await page.getByText('开始识别').click();await expect(page.getByRole('checkbox')).toHaveCount(3)
-
+  await page.getByRole('button', { name: '校对第 2 题' }).click()
+  await expect(page.getByLabel('选项', { exact: true })).toHaveCount(3)
+  await page.getByRole('button', { name: '确认校对' }).click()
+  await page.getByRole('button', { name: '校对第 3 题' }).click()
+  await page.getByText('重新裁剪').click()
+  await page.getByText('应用裁剪').click()
+  await page.getByRole('button', { name: '确认校对' }).click()
+  await page.getByRole('link', { name: /返回历史错题/ }).click()
+  await page.getByRole('link', { name: '上传错题', exact: false }).click()
+  await input.setInputFiles(file)
+  await page.getByText('开始识别').click()
+  await expect(page.getByRole('checkbox')).toHaveCount(3)
 })
 
 test('空白卷显示识别失败，在同一张试卷重试', async ({ page }) => {
@@ -58,16 +63,20 @@ test('空白卷显示识别失败，在同一张试卷重试', async ({ page }) 
   await page.getByText('开始识别').click()
   const failed = page.getByRole('heading', { name: '识别未完成' })
   await expect(failed).toBeVisible({ timeout: 30000 })
-  const retry = page.waitForResponse(response => response.url().endsWith('/retry'))
+  const retry = page.waitForResponse((response) => response.url().endsWith('/retry'))
   await page.getByText('重试识别', { exact: true }).click()
   expect((await retry).status()).toBe(202)
   await expect(failed).toBeVisible()
-  await page.getByRole('link',{name:/返回历史错题/}).click();await page.getByRole('link',{name:'上传错题',exact:false}).click()
+  await page.getByRole('link', { name: /返回历史错题/ }).click()
+  await page.getByRole('link', { name: '上传错题', exact: false }).click()
   await expect(page.locator('.recent button')).toHaveCount(1)
 })
 
-
-test('单题图片按一个来源保存并默认选中', async({page})=>{
- await page.getByLabel('图片类型').selectOption('single');await page.getByLabel('试卷图片').setInputFiles(await image(page));await page.getByText('开始识别').click()
- await expect(page.getByRole('heading',{name:'哪些题做错了？'})).toBeVisible({timeout:30000});await expect(page.getByRole('checkbox')).toHaveCount(1);await expect(page.getByRole('checkbox')).toBeChecked()
+test('单题图片按一个来源保存并默认选中', async ({ page }) => {
+  await page.getByLabel('图片类型').selectOption('single')
+  await page.getByLabel('试卷图片').setInputFiles(await image(page))
+  await page.getByText('开始识别').click()
+  await expect(page.getByRole('heading', { name: '哪些题做错了？' })).toBeVisible({ timeout: 30000 })
+  await expect(page.getByRole('checkbox')).toHaveCount(1)
+  await expect(page.getByRole('checkbox')).toBeChecked()
 })

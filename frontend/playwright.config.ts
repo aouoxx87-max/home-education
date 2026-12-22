@@ -9,10 +9,17 @@ export default defineConfig({
     locale: 'zh-CN',
     trace: 'retain-on-failure',
   },
-  webServer: process.env.XINGYA_E2E_STANDALONE ? undefined : {
-    env: { SEED_API_KEY:'', XINGYA_SESSION_COOKIE:'v1_pw_session',XINGYA_LIBRARY_COOKIE:'v1_pw_library', XINGYA_PAPER_DIR: resolve('test-results', 'papers') },
-    command: '.venv/bin/python -m uvicorn app.main:app --port 18641',
-    cwd: '../backend',
-    url: 'http://127.0.0.1:18641',
-  },
+  webServer: process.env.XINGYA_E2E_STANDALONE
+    ? undefined
+    : {
+        env: {
+          SEED_API_KEY: '',
+          XINGYA_SESSION_COOKIE: 'v1_pw_session',
+          XINGYA_LIBRARY_COOKIE: 'v1_pw_library',
+          XINGYA_PAPER_DIR: resolve('test-results', 'papers'),
+        },
+        command: '.venv/bin/python -m uvicorn app.main:app --port 18641',
+        cwd: '../backend',
+        url: 'http://127.0.0.1:18641',
+      },
 })

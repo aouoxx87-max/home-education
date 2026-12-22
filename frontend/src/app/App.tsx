@@ -21,6 +21,11 @@ export function App() {
     setStudent(null)
   }, [])
 
+  useEffect(() => {
+    window.addEventListener('math-session-expired', onExpired)
+    return () => window.removeEventListener('math-session-expired', onExpired)
+  }, [onExpired])
+
   async function logout() {
     try {
       await deleteSession()
@@ -36,7 +41,12 @@ export function App() {
     setStudent(student)
   }
 
-  if (student === undefined) return <div className="loading" role="status">正在进入星芽学园…</div>
+  if (student === undefined)
+    return (
+      <div className="loading" role="status">
+        正在进入星芽学园…
+      </div>
+    )
   if (!student) return <LoginPage onLogin={login} initialError={error} />
   return <SchoolLayout student={student} onLogout={logout} onExpired={onExpired} error={error} />
 }
