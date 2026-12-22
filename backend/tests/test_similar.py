@@ -3,10 +3,10 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from test_learning import BASE, select
 
 from app.subjects.math import similar
 from app.subjects.math.papers import storage
-from test_learning import BASE, collection, select  # noqa: F401
 
 
 def payload():
@@ -97,6 +97,14 @@ def test_batch_failures_concurrency_and_restart(collection, monkeypatch):
         assert running.result() == bid
     assert calls == [{"kind": "kite", "unit": "dm", "a": 7, "b": 3}]
     assert start("again") == bid
+    select(c, paper, [qs[1]])
+    assert (
+        c.post(
+            f"{BASE}/questions/{qs[1]['id']}/similar",
+            json={"versionId": qs[1]["versionId"], "requestId": "concurrent"},
+        ).status_code
+        == 409
+    )
     result = get(bid)
     assert len(result["items"]) == 3
     for item, ans in zip(result["items"], (24, 32, 40)):
@@ -108,8 +116,39 @@ def test_batch_failures_concurrency_and_restart(collection, monkeypatch):
         assert c.post(
             BASE + "/questions/" + item["id"] + "/attempts", json=body
         ).json() == {"verdict": "correct", "corrected": False}
-    assert c.get(BASE + "/mistakes?status=pending").json()["total"] == 1
+    assert c.get(BASE + "/mistakes?status=pending").json()["total"] == 2
     with storage.database() as db:
         db.execute("UPDATE generation_batches SET status='running' WHERE id=?", (bid,))
     storage.initialize()
     assert get(bid)["code"] == "interrupted"
+
+
+@pytest.mark.parametrize(
+    "status,code", [(429, "rate"), (503, "upstream"), (302, "upstream"), (0, "timeout")]
+)
+def test_transport_never_follows_status_or_discloses_request(monkeypatch, status, code):
+    monkeypatch.setenv("SEED_API_KEY", "unit-test-placeholder")
+
+    class Transport:
+        def __init__(self, host, timeout):
+            assert host == "ark.cn-beijing.volces.com" and timeout > 0
+
+        def request(self, method, path, body, headers):
+            assert method == "POST" and path == "/api/v3/chat/completions"
+            assert json.loads(body)["model"] == similar.MODEL
+            if not status:
+                raise TimeoutError()
+
+        def getresponse(self):
+            return self
+
+        def read(self, n):
+            return b"{}"
+
+        def close(self):
+            pass
+
+    Transport.status = status
+    monkeypatch.setattr(similar.http.client, "HTTPSConnection", Transport)
+    with pytest.raises(similar.Failure, match=code):
+        similar.call_ark({"kind": "kite", "unit": "dm", "a": 7, "b": 3})

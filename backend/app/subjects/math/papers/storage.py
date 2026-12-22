@@ -9,7 +9,7 @@ from fastapi import HTTPException
 
 from . import bank
 from .images import correct, save_figures
-from .recognition import divide, recognize
+from .recognition import Group, divide, recognize
 
 
 def root() -> Path:
@@ -72,16 +72,25 @@ def process(paper_id: str, rotation: int):
         page = correct(folder, rotation)
         with database() as db:
             db.execute("UPDATE papers SET stage='layout' WHERE id=?", (paper_id,))
+            owner, mode = db.execute(
+                "SELECT owner,mode FROM papers WHERE id=?", (paper_id,)
+            ).fetchone()
         groups = divide(page)
+        if mode == "single" and len(groups) > 1:
+            boxes = list(zip(*(g.box for g in groups)))
+            groups = [
+                Group(
+                    groups[0].number,
+                    (min(boxes[0]), min(boxes[1]), max(boxes[2]), max(boxes[3])),
+                    [part for g in groups for part in g.parts],
+                )
+            ]
         with database() as db:
             db.execute(
                 "UPDATE papers SET stage='read',boxes=? WHERE id=?",
                 (json.dumps([g.box for g in groups]), paper_id),
             )
         with database() as db:
-            owner = db.execute(
-                "SELECT owner FROM papers WHERE id=?", (paper_id,)
-            ).fetchone()[0]
             existing = {
                 r[0]
                 for r in db.execute(

@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 import re
+import sqlite3
 from typing import Annotated, Literal
 from uuid import uuid4
 
@@ -180,7 +181,7 @@ def generate(owner, bid, source):
         code = str(exc)
     except (ValueError, KeyError, TypeError, IndexError, ValidationError):
         code = "invalid"
-    except Exception:
+    except (sqlite3.Error, OSError):
         code = "upstream"
     with database() as db:
         db.execute(
@@ -202,7 +203,7 @@ def start(owner: Owner, qid: Id, body: GenerateRequest, tasks: BackgroundTasks):
         if row["batch"]:
             raise HTTPException(422, "请从原题生成练习")
         prior = db.execute(
-            "SELECT * FROM generation_batches WHERE library=? AND request_id=?",
+            "SELECT b.* FROM generation_requests r JOIN generation_batches b ON b.id=r.batch_id AND b.library=r.library WHERE r.library=? AND r.request_id=?",
             (owner, body.requestId),
         ).fetchone()
         if prior and prior["version_id"] != body.versionId:
@@ -215,12 +216,20 @@ def start(owner: Owner, qid: Id, body: GenerateRequest, tasks: BackgroundTasks):
             ).fetchone()
         )
         if active:
+            db.execute(
+                "INSERT OR IGNORE INTO generation_requests VALUES(?,?,?)",
+                (owner, body.requestId, active["id"]),
+            )
             return {"batchId": active["id"]}
         source = safe_source(row)
         bid = uuid4().hex
         db.execute(
             "INSERT INTO generation_batches(id,library,version_id,request_id,model,status) VALUES(?,?,?,?,?,'running')",
             (bid, owner, body.versionId, body.requestId, MODEL),
+        )
+        db.execute(
+            "INSERT INTO generation_requests VALUES(?,?,?)",
+            (owner, body.requestId, bid),
         )
     tasks.add_task(generate, owner, bid, source)
     return {"batchId": bid}

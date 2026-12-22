@@ -1,8 +1,8 @@
 """Turn the editable OCR blocks into an ordered, safe rendering document."""
 
 import re
-from uuid import uuid4
 from typing import Literal
+from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -34,7 +34,7 @@ def document(blocks, figures):
         text = block["text"]
         nodes, canonical, at = [], "", 0
 
-        def literal(value):
+        def literal(value, nodes=nodes, kind=kind):
             if value:
                 nodes.append(
                     {"kind": "latex" if kind == "formula" else "text", "value": value}

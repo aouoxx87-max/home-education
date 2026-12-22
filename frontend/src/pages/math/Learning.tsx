@@ -5,13 +5,16 @@ import {QuestionRenderer} from './QuestionRenderer'
 
 function Answer({q,notify}:{q:Item,notify?:()=>void}) {
   const [values,set]=useState<Record<string,string>>({}),[msg,say]=useState(''),[busy,wait]=useState(false),[open,show]=useState(false),[solution,explain]=useState(''); const key=useRef(crypto.randomUUID())
+  const touched=useRef(false)
+  function feedback(v:string){return v==='correct'?q.scene==='original'?'✓ 答对了，已记为已订正。':'✓ 这道练习答对了。':v==='incorrect'?'还差一点，再试一次。':'本题仅支持自主复习。'}
+  useEffect(()=>{const ctrl=new AbortController();api<{answers:Record<string,string>,verdict:string}|null>(`/questions/${q.id}/last-attempt?versionId=${q.versionId}`,undefined,ctrl.signal).then(r=>{if(r&&!touched.current&&!ctrl.signal.aborted){set(r.answers);say(feedback(r.verdict))}}).catch(()=>{});return()=>ctrl.abort()},[q.id,q.versionId]);
   async function check(){
     if(blankIds(q.document).some(k=>!values[k]?.trim())){say('请先填写所有空位');return}
-    try{wait(true);const r=await api<{verdict:string}>(`/questions/${q.id}/attempts`,{versionId:q.versionId,submissionId:key.current,answers:values});say(r.verdict==='correct'?q.scene==='original'?'✓ 答对了，已记为已订正。':'✓ 这道练习答对了。':r.verdict==='incorrect'?'还差一点，再试一次。':'本题仅支持自主复习。');if(r.verdict==='correct')notify?.()}catch(e){say((e as Error).message)}finally{wait(false)}
+    try{wait(true);const r=await api<{verdict:string}>(`/questions/${q.id}/attempts`,{versionId:q.versionId,submissionId:key.current,answers:values});say(feedback(r.verdict));if(r.verdict==='correct')notify?.()}catch(e){say((e as Error).message)}finally{wait(false)}
   }
   async function toggle(){if(open){show(false);return}try{if(!solution)explain((await api<{text:string}>(`/questions/${q.id}/explanation?versionId=${q.versionId}`)).text);show(true)}catch(e){say((e as Error).message)}}
   return <section className="m-panel answer"><div className="m-line">{q.scene==='similar'?<strong className="tag">练一练 {q.number.padStart(2,'0')}</strong>:<><h2>{q.geometry?'风筝的面积':`第 ${q.number} 题`}</h2><span className="tag">{q.category}</span></>}</div>
-    <QuestionRenderer doc={q.document} values={values} change={(id,v)=>{set({...values,[id]:v});key.current=crypto.randomUUID();say('')}}/>
+    <QuestionRenderer doc={q.document} values={values} change={(id,v)=>{touched.current=true;set({...values,[id]:v});key.current=crypto.randomUUID();say('')}}/>
     {q.geometry&&!q.document.blocks.some(b=>b.kind==='image')&&<KiteFigure g={q.geometry}/>}
     {q.snapshot&&<details className="source"><summary>查看原题截图</summary><img src={img(q.snapshot)} alt="保存的原题截图"/></details>}
     <div role="status" className="feedback">{msg||(!q.canCheck?'暂无可信答案，请对照原题自主复习。':'')}</div>

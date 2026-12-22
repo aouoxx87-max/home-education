@@ -65,3 +65,9 @@ test('空白卷显示识别失败，在同一张试卷重试', async ({ page }) 
   await page.getByRole('link',{name:/返回历史错题/}).click();await page.getByRole('link',{name:'上传错题',exact:false}).click()
   await expect(page.locator('.recent button')).toHaveCount(1)
 })
+
+
+test('单题图片按一个来源保存并默认选中', async({page})=>{
+ await page.getByLabel('图片类型').selectOption('single');await page.getByLabel('试卷图片').setInputFiles(await image(page));await page.getByText('开始识别').click()
+ await expect(page.getByRole('heading',{name:'哪些题做错了？'})).toBeVisible({timeout:30000});await expect(page.getByRole('checkbox')).toHaveCount(1);await expect(page.getByRole('checkbox')).toBeChecked()
+})

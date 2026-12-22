@@ -228,3 +228,18 @@ def explanation(owner: Owner, qid: Id, versionId: Id):
             )
             or "暂无已核对的讲解，请对照原题自主复习。"
         }
+
+
+@router.get("/questions/{qid}/last-attempt")
+def last_attempt(owner: Owner, qid: Id, versionId: Id):
+    with database() as db:
+        current(db, owner, qid, versionId)
+        r = db.execute(
+            "SELECT answers,result FROM question_attempts WHERE library=? AND learner='experience' AND version_id=? ORDER BY rowid DESC LIMIT 1",
+            (owner, versionId),
+        ).fetchone()
+        return (
+            {"answers": json.loads(r["answers"]), **json.loads(r["result"])}
+            if r
+            else None
+        )

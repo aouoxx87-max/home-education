@@ -19,7 +19,7 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from PIL import Image
 
-from app.session.router import SESSION_COOKIE, LIBRARY_COOKIE
+from app.session.router import LIBRARY_COOKIE, SESSION_COOKIE
 from app.session.service import sessions
 
 from . import bank

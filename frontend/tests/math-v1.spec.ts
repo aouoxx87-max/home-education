@@ -12,7 +12,7 @@ async function synthetic(page:Page){return {name:'数学活动单（合成）.pn
 
 test('合成整卷四选二、刷新重启、真实风筝与五态双尺寸',async({page})=>{
   test.setTimeout(180000);const live=process.env.XINGYA_LIVE_ARK==='1', server=await isolatedServer(live);const artifact=process.env.XINGYA_EVIDENCE_DIR
-  async function shot(name:string){for(const [kind,w,h] of [['desktop',1360,900],['mobile',390,844]] as const){await page.setViewportSize({width:w,height:h});await page.evaluate(()=>document.fonts.ready);await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBe(w);if(artifact){mkdirSync(resolve(artifact,kind),{recursive:true});await page.screenshot({path:resolve(artifact,kind,name+'.png'),fullPage:true})}}await page.setViewportSize({width:1360,height:900})}
+  async function shot(name:string){for(const [kind,w,h] of [['desktop',1360,900],['mobile',390,844]] as const){await page.setViewportSize({width:w,height:h});await page.evaluate(()=>document.fonts.ready);await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBe(w);if(artifact){mkdirSync(resolve(artifact,kind),{recursive:true});const height=await page.evaluate(()=>document.documentElement.scrollHeight);await page.setViewportSize({width:w,height});await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:resolve(artifact,kind,name+'.png')})}}await page.setViewportSize({width:1360,height:900})}
   const base=server.url+'/api/subjects/math';let ark='not-requested'
   try{
     await page.goto(server.url);await page.getByRole('button',{name:'一键体验'}).click();await page.getByText('上传第一道错题').click();await shot('02-上传试卷')

@@ -3,6 +3,7 @@
 import io
 import json
 import math
+import re
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -36,6 +37,8 @@ CREATE TABLE IF NOT EXISTS generation_batches(
  id TEXT PRIMARY KEY, library TEXT NOT NULL, version_id TEXT NOT NULL REFERENCES question_versions(id),
  request_id TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '',
  created TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(library,request_id));
+CREATE TABLE IF NOT EXISTS generation_requests(library TEXT NOT NULL, request_id TEXT NOT NULL, batch_id TEXT NOT NULL REFERENCES generation_batches(id),PRIMARY KEY(library,request_id));
+INSERT OR IGNORE INTO generation_requests SELECT library,request_id,id FROM generation_batches;
 CREATE UNIQUE INDEX IF NOT EXISTS generation_active ON generation_batches(library,version_id) WHERE status IN ('running','ready');
 """
 
@@ -106,6 +109,11 @@ def snapshot(db, folder, qid, revision, confirmed, editor, *, migrating=False):
 def equal(a, b):
     from fractions import Fraction
 
+    if not all(
+        re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:/[0-9]+)?", x.strip())
+        for x in (a, b)
+    ):
+        return a.strip().casefold() == b.strip().casefold()
     try:
         return Fraction(a.strip()) == Fraction(b.strip())
     except (ValueError, ZeroDivisionError):
