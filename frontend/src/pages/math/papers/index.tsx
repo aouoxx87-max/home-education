@@ -1,131 +1,26 @@
-import { useEffect, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, ChevronRight, CircleCheck, Clock3, CloudCheck, LoaderCircle, ScanLine } from 'lucide-react'
-import { asset, message, pending, request, type Paper, type Question } from '../../../api/papers'
-import { Upload } from './Upload'
-import { Preview } from './Preview'
-import { Review } from './Review'
+import {useEffect,useState} from 'react'
+import {api,brief} from '../../../api/math'
+import {message,request,type Paper} from '../../../api/papers'
+import {Review} from './Review'
+import {Upload} from './Upload'
+import {QuestionRenderer} from '../QuestionRenderer'
 import './papers.css'
 
-export function Papers({ onExpired }: { onExpired: () => void }) {
-  const [paper, setPaper] = useState<Paper>()
-  const [position, setPosition] = useState<number>()
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    if (!paper || paper.stage === 'ready' || paper.stage === 'failed' || error) return
-    const controller = new AbortController()
-    const timer = setTimeout(() => {
-      request<Paper>('/' + paper.id, { signal: controller.signal })
-        .then(setPaper)
-        .catch(e => { if (!controller.signal.aborted) setError(message(e, onExpired)) })
-    }, paper.stage === 'layout' || paper.stage === 'read' ? 80 : 250)
-    return () => {
-      controller.abort()
-      clearTimeout(timer)
-    }
-  }, [paper, error, onExpired])
-
-  async function retry() {
-    if (!paper) return
-    try {
-      setError('')
-      await request('/' + paper.id + '/retry', { method: 'POST' })
-      setPaper(await request<Paper>('/' + paper.id))
-    } catch (e) {
-      setError(message(e, onExpired))
-    }
-  }
-
-  if (!paper) return <Upload onExpired={onExpired} open={(data, resume) => {
-    setPaper(data)
-    if (resume && data.stage === 'ready') setPosition(pending(data)[0]?.position)
-  }} />
-
-  if (position !== undefined) return <Review paper={paper} initial={position} onExpired={onExpired}
-    close={latest => { setPaper(latest); setPosition(undefined) }} />
-
-  const ready = paper.stage === 'ready'
-  const remaining = pending(paper)
-  const back = () => { setError(''); setPaper(undefined) }
-  if (error || paper.stage === 'failed') return <section className="paper sheet failed">
-    <h1>{error ? '加载中断' : '识别失败'}</h1>
-    <p role="alert">{error || paper.error}</p>
-    <button className="outlined" onClick={back}>返回上传</button>
-    <button className="primary" onClick={retry}>重试</button>
-  </section>
-
-  return <>
-    <Progress paper={paper} />
-    <div className="split">
-      <Preview paper={paper} select={ready ? setPosition : undefined} />
-      <section className="paper sheet results">
-        <div className="bar">
-          <h2>{ready ? '已识别 ' + paper.questions.length + ' 题' : paper.boxes.length ? '已分出 ' + paper.boxes.length + ' 道题' : '分题列表'}</h2>
-          {ready && <span className="pill">{remaining.length ? remaining.length + ' 题待校对' : '全部已校对'}</span>}
-        </div>
-        <div className="scroll-list">
-          {!paper.boxes.length && <div className="waiting"><ScanLine size={52} />正在分析试卷版面…</div>}
-          {paper.boxes.map((_, i) => <ResultRow key={i} index={i} ready={ready} question={paper.questions[i]}
-            active={i === paper.questions.length} id={paper.id} select={setPosition} />)}
-        </div>
-        {ready ? <footer>
-          <p>每题已单独保存，可随时返回校对</p>
-          <div className="bar end">
-            <button className="outlined" onClick={back}>{remaining.length ? '稍后校对' : '返回上传'}</button>
-            <button className="primary" onClick={() => setPosition(remaining[0]?.position ?? 0)}>
-              {remaining.length === paper.questions.length ? '开始校对' : remaining.length ? '继续校对' : '查看题目'}<ArrowRight />
-            </button>
-          </div>
-        </footer> : <button className="notice" onClick={back}><ArrowLeft size={18} />返回上传，识别完成后将自动保存</button>}
-      </section>
-    </div>
-  </>
-}
-
-function Progress({ paper }: { paper: Paper }) {
-  const done = paper.stage === 'ready'
-  const step = done ? 4 : paper.stage === 'correct' ? 0 : paper.stage === 'layout' ? 1 : paper.questions.length === paper.boxes.length ? 3 : 2
-  const percent = step === 2 ? 50 + Math.floor(25 * paper.questions.length / paper.boxes.length) : step * 25
-  return <section className="paper sheet summary">
-    <div className="bar">
-      <div><h1>{done ? '识别结果' : '正在识别试卷'}</h1><p>{paper.name} · 共 1 页</p></div>
-      {done ? <strong className="saved"><CloudCheck size={34} />已自动保存</strong> :
-        <div className="meter"><progress value={percent} max={100} />{percent}%</div>}
-    </div>
-    <div className="steps">
-      {['照片校正', '版面分题', '图文识别', '逐题保存'].map((name, i) =>
-        <span key={name} className={step > i ? 'done' : step === i ? 'current' : ''}>
-          {step > i ? <CircleCheck /> : step === i ? <ScanLine /> : <Clock3 />}{name}
-        </span>)}
-    </div>
-  </section>
-}
-
-interface RowProps {
-  question?: Question
-  ready: boolean
-  index: number
-  active: boolean
-  id: string
-  select: (position: number) => void
-}
-
-function ResultRow({ question, ready, index, active, id, select }: RowProps) {
-  const uncertain = question?.blocks.some(b => b.kind !== 'figure' && b.uncertain.length)
-  const figures = question?.blocks.filter(b => b.kind === 'figure') ?? []
-  return <button className={'result-row' + (active ? ' reading' : '')} disabled={!ready} onClick={() => select(index)}>
-    <strong>{String(question?.number ?? index + 1).padStart(2, '0')}</strong>
-    <span className="pill" data-kind={question?.category}>{question?.category ?? '　　'}</span>
-    <span className="snippet">
-      {!ready && <span className={question ? 'saved' : ''}>{question ? <><Check />已识别</> : active ? <><LoaderCircle className="spin" />正在识别图文</> : <><Clock3 />等待识别</>}</span>}
-      {ready && question?.confirmed && <small className="saved">已校对</small>}
-      {ready && uncertain && !question?.confirmed && <small className="warn">需核对</small>}
-      {question && <>
-        <span className="excerpt">{question.blocks.map(b => b.kind === 'text' || b.kind === 'formula' ? b.text : '').join(' ')}</span>
-        <span className="choices">{question.blocks.map(b => b.kind === 'option' ? b.text : '').filter(Boolean).join('　')}</span>
-        {!!figures.length && <span className="mini"><img src={asset(id, figures[0].file)} alt="题目配图" />配图 {figures.length} 张</span>}
-      </>}
-    </span>
-    {ready && <ChevronRight size={19} />}
-  </button>
+export function Papers({id,onExpired,done}:{id?:string,onExpired:()=>void,done:(n:number,existing:number)=>void}){
+  const [paper,set]=useState<Paper>(),[position,edit]=useState<number>(),[selected,pick]=useState<string[]>([]),[err,fail]=useState(''),[busy,wait]=useState(false),[tick,reload]=useState(0)
+  useEffect(()=>{if(!id)return;let first=true,timer=0;const ctrl=new AbortController()
+    async function load(){try{const p=await request<Paper>('/'+id,{signal:ctrl.signal});if(ctrl.signal.aborted)return;set(p)
+      if(p.stage==='ready'&&first){pick(p.mode==='single'&&p.questions.length===1?[p.questions[0].id]:[]);first=false}
+      if(!['ready','failed'].includes(p.stage))timer=window.setTimeout(load,350)
+    }catch(e){if(!ctrl.signal.aborted)fail(message(e,onExpired))}}
+    load();return()=>{ctrl.abort();clearTimeout(timer)}},[id,onExpired,tick])
+  async function retry(){try{fail('');if(paper?.stage==='failed')await request('/'+id+'/retry',{method:'POST'});reload(tick+1)}catch(e){fail(message(e,onExpired))}}
+  async function collect(){if(!paper)return;wait(true);fail('');try{const r=await api<{added:number,existing:number}>(`/papers/${id}/mistakes`,{questions:paper.questions.filter(q=>selected.includes(q.id)).map(({id,versionId})=>({id,versionId}))});done(r.added,r.existing)}catch(e){fail(message(e,onExpired))}finally{wait(false)}}
+  return <main className={'m-wrap with-papers '+(position===undefined?'narrow':'')}><div className="m-top">{position===undefined?<a href="#math">← 返回历史错题</a>:<span>对照原图 · 校对题目</span>}<small>{paper?.questions.length?`✓ ${paper.questions.length} 题已保存`:id?'识别与勾选':'上传错题'}</small></div>
+    {!id?<Upload onExpired={onExpired} open={p=>{location.hash='math/paper/'+p.id}}/>:!paper?<p>{err||'正在打开试卷…'} {err&&<button onClick={retry}>重试</button>}</p>:position!==undefined?<Review key={paper.id+':'+position} paper={paper} initial={position} close={p=>{set(p);edit(undefined)}} onExpired={onExpired}/>:<section className="m-panel">
+      <h1>{paper.stage==='ready'?'哪些题做错了？':paper.stage==='failed'?'识别未完成':'正在识别试卷'}</h1><p>{paper.name} · {paper.stage==='ready'?'勾选后加入历史错题。未勾选的题仍保留在上传记录。':'每识别一题就保存一题，可以先返回历史错题。'}</p>
+      {paper.questions.map(q=><div className="select-row" key={q.id}><input type="checkbox" aria-label={'选择第 '+q.number+' 题'} checked={selected.includes(q.id)} disabled={busy||paper.stage!=='ready'} onChange={e=>pick(e.target.checked?[...selected,q.id]:selected.filter(k=>k!==q.id))}/><div><strong>第 {q.number} 题</strong><div className="select-preview" aria-label={brief(q.document)}><QuestionRenderer doc={q.document}/></div>{q.needsReview&&<small className="badge">请先核对识别内容</small>}</div><button disabled={busy||paper.stage!=='ready'} aria-label={'校对第 '+q.number+' 题'} onClick={()=>edit(q.position)}>校对</button></div>)}
+      {err&&<p role="alert">{err}</p>}{paper.stage==='failed'&&<p role="alert">{paper.error} <button onClick={retry}>重试识别</button></p>}
+      <div className="m-line actions"><a href="#math">稍后再看</a>{paper.stage==='ready'&&<button className="m-primary" disabled={!selected.length||busy} onClick={collect}>加入历史错题（{selected.length}）</button>}</div>
+    </section>}</main>
 }

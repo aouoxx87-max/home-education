@@ -42,7 +42,6 @@ test('三门学科的四个栏目均加载对应接口和题目', async ({ page 
   })
   await openSchool(page)
   for (const [subject, slug, question] of [
-    ['数学', 'math', '计算：36 + 24 ÷ 6'],
     ['语文', 'chinese', '“假期”中的“假”读什么？'],
     ['英语', 'english', '下面哪个单词表示“兔子”？'],
   ]) {
@@ -62,11 +61,7 @@ test('三门学科的四个栏目均加载对应接口和题目', async ({ page 
       await expect(page.getByRole('dialog')).toBeVisible()
       await page.getByRole('button', { name: '关闭' }).click()
     }
-    if (slug === 'math') {
-      await menu.getByText('错题上传').click()
-      await expect(page.getByText('最近上传')).toBeVisible()
-      await openMathSummary(page)
-    } else await menu.getByText('每日总结').click()
+    await menu.getByText('每日总结').click()
     await page.getByText('查看历史错题').click()
     await expect(page.getByRole('heading', { name: '历史错题' })).toBeVisible()
     for (const path of ['mistakes', 'practice', 'exams', 'daily-summary']) {
@@ -82,28 +77,31 @@ async function openMathSummary(page: Page) {
 
 test('按知识点筛选，订正后同步到已掌握、今日目标和每日总结', async ({ page }) => {
   await openSchool(page)
-  await page.getByLabel('筛选知识点').selectOption('混合运算')
+  await page.getByRole('button',{name:'语文'}).click()
+  await page.getByLabel('筛选知识点').selectOption('词语')
   await expect(page.getByRole('listitem')).toHaveCount(2)
   await page.getByText('去订正').first().click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByRole('button', { name: /10/ }).click()
+  await dialog.getByRole('button', { name: /本/ }).click()
   await expect(dialog).toContainText('再选一次')
-  await dialog.getByRole('button', { name: /40/ }).click()
-  await expect(dialog).toContainText('先算除法')
+  await dialog.getByRole('button', { name: /条/ }).click()
+  await expect(dialog).toContainText('细长')
   await dialog.getByText('完成').click()
   await page.getByRole('button', { name: /^已掌握.*1/ }).click()
   await expect(page.getByRole('listitem')).toHaveCount(1)
   await expect(page.getByText('三科共订正 1 / 3 题')).toBeVisible()
   await page.reload()
-  await openMathSummary(page)
-  await expect(page.getByRole('listitem')).toContainText('36 + 24')
+  await page.getByRole('button',{name:'语文'}).click()
+  await page.getByRole('button',{name:'每日总结'}).click()
+  await expect(page.getByRole('listitem')).toContainText('弯弯的小河')
   await page.getByText('已掌握').click()
-  await expect(dialog).toContainText('先算除法')
+  await expect(dialog).toContainText('细长')
 })
 
 test('小屏登录、学科导航和订正弹窗无横向溢出', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 })
   await openSchool(page)
+  await page.getByRole('button',{name:'语文'}).click()
   await page.getByRole('button', { name: '开始订正' }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.keyboard.press('Escape')
@@ -121,6 +119,10 @@ test('迁移旧订正记录，分科保存同一题号的进度', async ({ page 
       new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' }))
   })
   await openSchool(page)
+  await expect(page.locator('.question-card')).toHaveCount(0)
+  await page.getByText('更多',{exact:true}).click();await page.getByRole('button',{name:'最近练习',exact:true}).click()
+  await expect(page.locator('main summary')).toHaveCount(2)
+  await openMathSummary(page)
   await expect(page.getByRole('listitem').first()).toContainText('已掌握')
   await page.getByRole('button', { name: '语文' }).click()
   await expect(page.getByRole('listitem').first()).toContainText('去订正')
@@ -178,4 +180,15 @@ test('家长总结与三科同级，按科目汇总当天的订正并可查看�
   await nav.getByText('语文').click()
   await expect(page.getByRole('heading', { name: '历史错题' })).toBeVisible()
   await expect(page.getByRole('navigation', { name: '语文学习菜单' })).toBeVisible()
+})
+
+
+test('数学不展示预设错题，更多保留练习和考试记录',async({page})=>{
+ await openSchool(page)
+ for(const name of ['最近练习','近期考试']){
+   await page.getByText('更多',{exact:true}).click();await page.getByRole('button',{name,exact:true}).click()
+   await expect(page.getByRole('heading',{name})).toBeVisible();await expect(page.locator('main summary')).toHaveCount(2)
+   await page.getByRole('button',{name:'数学',exact:true}).click()
+ }
+ await expect(page.getByText('上传第一道错题')).toBeVisible();await expect(page.getByRole('complementary')).toHaveCount(0)
 })

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, ChevronRight, CloudUpload, FileText, RotateCw, Trash2 } from 'lucide-react'
 import { message, request, type Paper, type Recent } from '../../../api/papers'
 import { Dialog } from '../../../components/dialog'
-import { StudyBanner } from '../../../features/study/StudyBanner'
 
 interface Props {
   onExpired: () => void
@@ -14,6 +13,7 @@ export function Upload({ open, onExpired }: Props) {
   const [file, setFile] = useState<File>()
   const [enlarged, setEnlarged] = useState(false)
   const [url, setUrl] = useState('')
+  const [mode,setMode]=useState("page")
   const [rotation, setRotation] = useState(0)
   const [dragging, setDragging] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -50,7 +50,7 @@ export function Upload({ open, onExpired }: Props) {
       if (!id && file) {
         const body = new FormData()
         body.append('file', file)
-        id = (await request<{ id: string }>('?rotation=' + rotation, { method: 'POST', body })).id
+        id = (await request<{ id: string }>('?rotation=' + rotation+'&mode='+mode, { method: 'POST', body })).id
       }
       open(await request<Paper>('/' + id), resume)
     } catch (e) {
@@ -60,15 +60,14 @@ export function Upload({ open, onExpired }: Props) {
   }
 
   return <>
-    <StudyBanner title="错题上传" description="上传整张试卷，自动拆分成一道道题。" />
     <section className="paper sheet upload">
-      <div className="bar"><h2>上传试卷</h2><p>支持 JPG、PNG</p></div>
+      <div className="bar"><h2>上传错题</h2><label>图片类型　<select aria-label="图片类型" value={mode} onChange={e=>setMode(e.target.value)}><option value="page">一页试卷</option><option value="single">一道题</option></select></label></div>
       <input ref={input} hidden type="file" accept="image/jpeg,image/png" aria-label="试卷图片"
         onChange={e => { choose(e.target.files?.[0]); e.target.value = '' }} />
       <button className={'dropzone' + (dragging ? ' over' : '')} onClick={() => input.current?.click()} disabled={busy}
         onDragOver={e => { e.preventDefault(); setDragging(true) }} onDragLeave={() => setDragging(false)}
         onDrop={e => { e.preventDefault(); choose(e.dataTransfer.files[0]) }}>
-        <CloudUpload /><u>选择图片</u> 或拖拽到这里
+        <CloudUpload /><strong>上传一道题或一页试卷</strong><span>选择 JPG 或 PNG 图片，识别后按题自动保存。</span><u>选择图片，或拖到这里</u>
       </button>
       {file && <div className="bar attachment">
         <button aria-label="放大预览" onClick={() => setEnlarged(true)}>

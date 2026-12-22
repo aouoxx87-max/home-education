@@ -4,15 +4,15 @@ import { defineConfig } from '@playwright/test'
 export default defineConfig({
   testDir: './tests',
   use: {
-    baseURL: 'http://127.0.0.1:8011',
+    baseURL: 'http://127.0.0.1:18641',
     channel: process.env.PLAYWRIGHT_CHANNEL,
     locale: 'zh-CN',
     trace: 'retain-on-failure',
   },
-  webServer: {
-    env: { XINGYA_PAPER_DIR: resolve('test-results', 'papers') },
-    command: 'uv run --frozen uvicorn app.main:app --port 8011',
+  webServer: process.env.XINGYA_E2E_STANDALONE ? undefined : {
+    env: { SEED_API_KEY:'', XINGYA_SESSION_COOKIE:'v1_pw_session',XINGYA_LIBRARY_COOKIE:'v1_pw_library', XINGYA_PAPER_DIR: resolve('test-results', 'papers') },
+    command: '.venv/bin/python -m uvicorn app.main:app --port 18641',
     cwd: '../backend',
-    url: 'http://127.0.0.1:8011',
+    url: 'http://127.0.0.1:18641',
   },
 })

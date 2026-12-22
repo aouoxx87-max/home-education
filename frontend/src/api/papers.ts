@@ -1,9 +1,18 @@
+import type {Geometry,QuestionDocument} from "./math"
 export type Box = [number, number, number, number]
-export type Writing = { kind: 'option' | 'text' | 'formula', text: string, uncertain: number[] }
+export type Writing = { kind: 'option' | 'text' | 'formula' | 'subquestion', text: string, uncertain: number[] }
 export type Figure = { kind: 'figure', box: Box, file: string }
 export type Block = Writing | Figure
 
 export interface Question {
+  id:string
+  versionId:string
+  document:QuestionDocument
+  needsReview:boolean
+  topic?:string
+  answers?:Record<string,string>
+  explanation?:string
+  geometry?:Geometry|null
   number: string
   category: string
   position: number
@@ -14,6 +23,7 @@ export interface Question {
 }
 
 export interface Paper {
+  mode:"page"|"single"
   id: string
   name: string
   stage: 'correct' | 'layout' | 'read' | 'ready' | 'failed'

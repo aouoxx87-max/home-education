@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, CloudCheck, Crop, GripVertical, Plus, Trash2, TriangleAlert } from 'lucide-react'
 import { asset, message, pending, request, type Block, type Box, type Paper, type Writing } from '../../../api/papers'
 import { Preview } from './Preview'
+import {blankIds} from '../../../api/math'
+import {QuestionRenderer} from '../QuestionRenderer'
 
 interface Props {
   paper: Paper
@@ -20,7 +22,6 @@ export function Review({ paper, initial, close, onExpired }: Props) {
   const list = useRef<HTMLDivElement>(null)
   const dirty = latest.questions[q.position] !== q
   const remaining = pending(latest)
-  const last = !remaining.some(item => item.position !== q.position)
   const uncertain = q.blocks.some(b => b.kind !== 'figure' && b.uncertain.length)
 
   useEffect(() => {
@@ -41,11 +42,8 @@ export function Review({ paper, initial, close, onExpired }: Props) {
         })
         setLatest(data)
       }
-      if (action === 'back' || (action === 'confirm' && !pending(data).length)) return close(data)
-      if (action === 'confirm') {
-        const rest = pending(data)
-        edit(rest.find(item => item.position > q.position) ?? rest[0])
-      } else edit(data.questions[typeof action === 'number' ? action : q.position])
+      if (action === 'back' || action === 'confirm') return close(data)
+      edit(data.questions[typeof action === 'number' ? action : q.position])
     } catch (e) {
       setError(message(e, onExpired))
     } finally {
@@ -117,6 +115,7 @@ export function Review({ paper, initial, close, onExpired }: Props) {
             <h3>题目描述</h3>
             <button disabled={busy} onClick={() => add('text')}><Plus />文字</button>
             <button disabled={busy} onClick={() => add('formula')}>ƒx 公式</button>
+            <button disabled={busy} onClick={() => add('subquestion')}>子题</button>
             <button disabled={busy} onClick={() => add('option')}><Plus />选项</button>
             <button disabled={busy} onClick={() => setCrop({ index: q.blocks.length, box: q.box })}><Plus />配图</button>
           </div>
@@ -138,12 +137,20 @@ export function Review({ paper, initial, close, onExpired }: Props) {
               </div>
             </article>)}
           </div>
+          <details className="verify-meta"><summary>知识点、可信答案与几何条件</summary>
+            <p>请对照原图输入。文字中可用 $公式$、[blank:空位英文标识]；调整空位后先保存草稿。</p>
+            <label>知识点<input value={q.topic||''} onChange={e=>edit({...q,topic:e.target.value})}/></label>
+            {blankIds(q.document).map((k,i)=><label key={k}>可信答案 {i+1}<input value={q.answers?.[k]||''} onChange={e=>{const a={...q.answers};if(e.target.value)a[k]=e.target.value;else delete a[k];edit({...q,answers:a})}}/></label>)}
+            <label>核对讲解<textarea value={q.explanation||''} onChange={e=>edit({...q,explanation:e.target.value})}/></label>
+            <label><input type="checkbox" checked={!!q.geometry} onChange={e=>edit({...q,geometry:e.target.checked?{kind:'right-kite',rightAngles:2,congruent:true,legA:0,legB:0,unit:'dm'}:null})}/>已核对：风筝由两个全等直角三角形组成，求总面积</label>
+            {q.geometry&&<><p>上下各有一个直角，两组三角形的对应直角边相等。</p>{(['legA','legB'] as const).map((k,i)=><label key={k}>直角边 {i+1}<input type="number" min="0.001" step="any" value={q.geometry?.[k]||''} onChange={e=>edit({...q,geometry:{...q.geometry!,[k]:Number(e.target.value)}})}/></label>)}<label>长度单位<select value={q.geometry.unit} onChange={e=>edit({...q,geometry:{...q.geometry!,unit:e.target.value as 'dm'}})}>{['mm','cm','dm','m'].map(u=><option key={u}>{u}</option>)}</select></label></>}
+          </details><details><summary>已保存的排版预览</summary><QuestionRenderer doc={q.document}/></details>
           <footer className="bar">
             <button className={dirty ? 'outlined' : 'saved'} disabled={busy || !dirty} onClick={() => save('draft')}>
               <CloudCheck />{busy ? '保存中' : dirty ? '保存草稿' : q.confirmed ? '已保存' : '草稿已保存'}
             </button>
             <button disabled={busy || !q.position} className="outlined" onClick={() => save(q.position - 1)}>上一题</button>
-            <button disabled={busy} className="primary" onClick={() => save('confirm')}>{last ? '完成校对' : '确认并下一题'}<ArrowRight /></button>
+            <button disabled={busy} className="primary" onClick={() => save('confirm')}>确认校对<ArrowRight /></button>
           </footer>
         </>}
       </section>
@@ -152,7 +159,7 @@ export function Review({ paper, initial, close, onExpired }: Props) {
 }
 
 function TextBlock({ block, change, disabled }: { block: Writing, change: (value: Writing) => void, disabled: boolean }) {
-  const label = { text: '题干', formula: '公式', option: '选项' }[block.kind]
+  const label = { text: '题干', formula: '公式', option: '选项',subquestion:'子题' }[block.kind]
   return <label className={'editable ' + block.kind}>
     {block.kind !== 'text' && <small>{label}</small>}
     <span aria-hidden="true">{Array.from(block.text).map((c, i) => block.uncertain.includes(i) ? <mark key={i}>{c}</mark> : c)}{' '}</span>
