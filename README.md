@@ -2,33 +2,13 @@
 
 小学家庭学习网站原型。前端使用 React、TypeScript 和 Vite，后端使用 Python 和 FastAPI。
 
-## 一键启动
+## 本分支：方舟视觉试卷预览
 
-准备 Bash、Node.js 22（最低 22.12.0）、npm、uv 和 curl。后端使用 Python 3.11+，可由 uv 自动安装。首次安装依赖需要联网。
+本分支基于 `f1093bf`，不读取、迁移或合并旧学习库。安装 Bash、Node.js 22.12+、npm、uv；由运行环境为后端提供 `SEED_API_KEY`（不要把密钥写到仓库）。执行 `./start.sh` 后访问 **[本机方舟预览](http://ark-vision.localhost:8523/)**。若已运行请直接访问；端口被占用时脚本不会停止已有进程。前端构建时移除服务密钥，静态资源由同一个 FastAPI 进程提供。按 Ctrl+C 停止自己启动的进程。
 
-在仓库根目录运行以下命令。
+默认数据在 `.vision-private/preview/vision.sqlite3` 与其专属图片目录，可用 `XINGYA_VISION_DIR` 指向其他独立空目录；每库单进程。`ARK_PREVIEW_PORT` 可覆盖预览端口（禁止 8011）。使用独立主机名和专属 Cookie；重启后重新体验，保留同浏览器试卷库。不要在公共设备输入个人资料。
 
-```sh
-./start.sh
-```
-
-脚本会同步 Python 环境、检查前端依赖，然后依次启动 FastAPI 和 Vite。看到「星芽学园已启动」后打开 [学习网页](http://127.0.0.1:5173/)，点击「一键体验」，或用账号 `star` 和密码 `123456` 登录。后端的 [接口文档](http://127.0.0.1:8000/docs) 可单独访问。
-
-前端开发服务器将 `/api` 请求转发到后端。前端代码改动会触发热更新，修改 `backend/app` 内的 Python 文件会重启后端并清空内存会话。按 `Ctrl+C` 同时停止两个服务。
-
-默认端口被占用时，脚本会退出并保留已有服务。可通过环境变量改用其他端口，前端代理会跟随后端端口一起调整。
-
-```sh
-FRONTEND_PORT=5174 BACKEND_PORT=8001 ./start.sh
-```
-
-### Node.js 与原生依赖
-
-根目录的 `.nvmrc` 指定 Node.js 22，`frontend/package.json` 中的 `engines.node` 限定版本范围。使用 nvm 时，可在仓库根目录执行 `nvm install && nvm use`。Apple Silicon 上也可通过 `brew install node@22` 安装。启动脚本优先使用 `/opt/homebrew/opt/node@22/bin`，再查找 PATH 和 Intel Homebrew 中的兼容版本，仅调整本次启动的环境。
-
-脚本把操作系统、Node.js 进程架构和版本记录在 `frontend/node_modules/.xingya-runtime`。首次运行、运行环境变化、依赖清单更新，或 Vite、Rolldown、TypeScript 校验失败时，脚本会执行一次 `npm ci --include=dev --include=optional`，再校验依赖。重装后仍然失败会在启动服务前退出。请保留 `frontend/package-lock.json`。
-
-手动运行下方的构建和测试命令时，请用 `node -p "[process.platform, process.arch, process.version]"` 核对当前终端与启动脚本打印的环境是否一致。若使用 Apple Silicon 上的 Homebrew 版本，可以在当前终端执行 `export PATH="/opt/homebrew/opt/node@22/bin:$PATH"`。
+[同图对照、测试记录与局限](docs/acceptance/ark-vision/README.md) · [合成整页](frontend/public/vision-samples/page.png) · [合成单题，先顺时针旋转一次](frontend/public/vision-samples/single-turn-right.png)。
 
 ## 目录结构
 
@@ -82,25 +62,13 @@ backend/
 
 一键体验后打开「数学 → 上传错题」，选择或拖入一张 JPG、PNG 试卷（单页，最大 16 MB、2400 万像素），点击缩略图可放大查看。文字方向有误时先旋转。识别完成后从结果页开始校对，也可以稍后通过「最近上传」继续。
 
-- 后端在本机使用 OpenCV 校正照片，使用 RapidOCR 的 ONNX 模型识别印刷体。分题优先使用阿拉伯数字题号和栏位，支持常见算式、简单分数、字母选项及轮廓清楚的插图。无题号时按行距估算。复杂排版、手写、模糊照片、复杂公式和多幅相邻图可能漏识别或分错题。高亮提示基于模型置信度，仍需核对原图。
-- 拖动左侧题框及四角调整位置。右侧可编辑题号、题型和内容块，用拖动或上下箭头排序，重新裁剪时在左侧框选配图。点击「保存草稿」或切换题目保存改动，确认后才计入校对进度。直接刷新或跳转学科前请先保存草稿。
-- 原卷、校正图和兼容旧页面的裁图保留在文件目录；题目版本与裁剪资源 BLOB、错题关系、作答及出题批次持久化在 SQLite。默认目录为 `~/.xingya/papers`，可用 `XINGYA_PAPER_DIR` 指向独立目录。每个数据目录仅供一个后端进程使用。重启后中断的任务可手动重试。相同图片、输入模式和旋转角度在同一试卷库中复用已有结果。
-- 体验账号共用，读取试卷还需要当前浏览器的 `paper_library` HttpOnly Cookie。退出并重新登录后仍能恢复，换浏览器或清除 Cookie 后无法从页面找回。不要在公共设备上上传个人资料。并行预览时可设置不同的 `XINGYA_SESSION_COOKIE` 和 `XINGYA_LIBRARY_COOKIE`，以免同一主机的不同端口覆盖登录会话。
+- 图片只在本地预览，点击开始后服务端应用 EXIF 和旋转、去元数据，将这张图片发给火山方舟；失败不自动更换模型、不静默重传或使用本地 OCR。整页或单题均由模型直接定位并转录，绝不按题号或固定图形位置拆题。重试须再次查看图片并主动确认。
+- 在原图上对照题框、图框和裁图，确认标注、单位、同题小问及顺序；支持改字、框选、移块、调整题序和补题。如果有疑点，需明确核对。主动勾选才收录，题卡与详情使用同一版本的配图资源。
+- 定向原图保存在独立本地目录。SQLite 保存题目版本和直接裁自原图的 PNG BLOB。识别请求按库与请求 ID 幂等；已人工编辑或对应不清的新候选单列，不覆盖。
 
 选择「一道题」时整张作为一题、默认勾选；整页默认不选。必要时展开「校对」核实图文和单位，再勾选加入历史。无可信答案只做自主复习，不记错误。首次答对只代表已订正，不自动提升掌握度。后端根据明确确认的风筝几何条件选择拆题模板，不按题号选择。类似题只在主动点击时生成，练习结果不进入原题的订正记录。
 
 数学 V1 的接口、方舟白名单、运行边界、隔离复验命令和五态桌面/手机实图见 [验收记录](docs/acceptance/math-v1/README.md)。
-
-## 本地预览构建产物
-
-如果需要验证构建后的页面，先停止开发服务，再从根目录运行以下命令。此时由 FastAPI 直接提供 [网页和接口](http://127.0.0.1:8000/)。
-
-```sh
-npm ci --prefix frontend
-npm run build --prefix frontend
-cd backend
-uv run --frozen uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
 
 ## 体验范围
 
