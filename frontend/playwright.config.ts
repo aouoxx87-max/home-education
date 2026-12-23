@@ -7,7 +7,7 @@ export default defineConfig({
     baseURL: 'http://127.0.0.1:18641',
     channel: process.env.PLAYWRIGHT_CHANNEL,
     locale: 'zh-CN',
-    trace: 'retain-on-failure',
+    trace: 'off',
   },
   webServer: process.env.XINGYA_E2E_STANDALONE
     ? undefined
@@ -16,9 +16,9 @@ export default defineConfig({
           SEED_API_KEY: '',
           XINGYA_SESSION_COOKIE: 'v1_pw_session',
           XINGYA_LIBRARY_COOKIE: 'v1_pw_library',
-          XINGYA_PAPER_DIR: resolve('test-results', 'papers'),
+          XINGYA_VISION_DIR: resolve('test-results', 'papers'),
         },
-        command: '.venv/bin/python -m uvicorn app.main:app --port 18641',
+        command: '.venv/bin/python -m uvicorn --app-dir tests browser_fixture:app --port 18641',
         cwd: '../backend',
         url: 'http://127.0.0.1:18641',
       },

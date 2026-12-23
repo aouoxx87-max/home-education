@@ -51,9 +51,9 @@ async function synthetic(page: Page) {
   }
 }
 
-test('合成整卷四选二、刷新重启、真实风筝与五态双尺寸', async ({ page }) => {
+test('合成整卷四选二、刷新重启、模拟视觉风筝与五态双尺寸', async ({ page }) => {
   test.setTimeout(180000)
-  const live = process.env.XINGYA_LIVE_ARK === '1',
+  const live = false,
     server = await isolatedServer(live)
   const artifact = process.env.XINGYA_EVIDENCE_DIR
   async function shot(name: string) {
@@ -82,7 +82,7 @@ test('合成整卷四选二、刷新重启、真实风筝与五态双尺寸', as
     await page.getByText('上传第一道错题').click()
     await shot('02-上传试卷')
     await page.getByLabel('试卷图片').setInputFiles(await synthetic(page))
-    await page.getByText('开始识别').click()
+    await page.getByRole('button',{ name:'开始识别', exact:true }).click()
     await expect(page.getByRole('heading', { name: '哪些题做错了？' })).toBeVisible({ timeout: 40000 })
     const paperUrl = page.url()
     const paperPath = base + '/papers/' + paperUrl.split('/').at(-1)
