@@ -69,7 +69,12 @@ def detail(owner, paper_id):
         )
         questions = [bank.review_row(q) for q in rows]
         alternatives = [
-            dict(attempt=r[0], ordinal=r[1], questionId=r[2], editor=json.loads(r[3]))
+            {
+                "attempt": r[0],
+                "ordinal": r[1],
+                "questionId": r[2],
+                "editor": json.loads(r[3]),
+            }
             for r in db.execute(
                 "SELECT attempt,ordinal,question_id,editor FROM alternatives WHERE paper=? ORDER BY attempt,ordinal",
                 (paper_id,),
@@ -87,13 +92,13 @@ def detail(owner, paper_id):
 def save_candidates(owner, paper_id, attempt, questions, warnings):
     with database() as db:
         prior = [
-            dict(
-                id=r[0],
-                version=r[1],
-                box=json.loads(r[2])["box"],
-                protected=r[3] is not None
+            {
+                "id": r[0],
+                "version": r[1],
+                "box": json.loads(r[2])["box"],
+                "protected": r[3] is not None
                 or json.loads(r[2]).get("source") == "manual",
-            )
+            }
             for r in db.execute(
                 "SELECT q.id,v.revision,v.editor,q.current_version "
                 + bank.LATEST
@@ -158,7 +163,7 @@ def process(paper_id):
         save_candidates(owner, paper_id, attempt, questions, warnings)
     except vision.Fault as e:
         stage, code, error, wait = "failed", e.code, e.message, e.wait
-    except Exception:
+    except Exception:  # noqa: BLE001 — 后台任务须结算状态，但不可记录可能含卷面的异常详情。
         stage, code, error = "failed", "internal", "识别或保存中断，原图已保留"
     elapsed = round(time.monotonic() - started, 3)
     with database() as db:

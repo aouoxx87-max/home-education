@@ -39,6 +39,7 @@ class Question(BaseModel):
 
 
 class Revision(Question):
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
     topic: str = Field(default="", max_length=64)
     answers: dict[str, Annotated[str, Field(max_length=180)]] = Field(
         default_factory=dict, max_length=100

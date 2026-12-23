@@ -69,6 +69,12 @@ export function Papers({
       set(p); edit(p.questions.length - 1)
     } catch(e) { fail(message(e,onExpired)) } finally { wait(false) }
   }
+  async function moveQuestion(qid: string, direction: -1 | 1) {
+    if (!paper) return
+    wait(true)
+    try { set(await request<Paper>('/' + id + '/order', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({order:paper.questions.map(q=>q.id),id:qid,direction})})) }
+    catch(e) { fail(message(e,onExpired)) } finally { wait(false) }
+  }
   async function collect() {
     if (!paper) return
     wait(true)
@@ -137,7 +143,7 @@ export function Papers({
             <p>请与下方现有记录对照。需要采用时请人工校对或补题。</p>
             {a.editor.blocks.map((b,i)=>b.kind === 'figure' ? <RegionCrop key={i} id={paper.id} box={b.box}/> : <p key={i}>{b.text}</p>)}
           </details>)}
-          {paper.questions.map((q) => (
+          {paper.questions.map((q,index) => (
             <div className="select-row" key={q.id}>
               <input
                 type="checkbox"
@@ -153,6 +159,7 @@ export function Papers({
                 <div className="select-preview" aria-label={brief(q.document)}>
                   <QuestionRenderer doc={q.document} />
                 </div>
+                {paper.questions.length > 1 && ['ready','failed'].includes(paper.stage) && <div><button disabled={busy || index === 0} aria-label={'提前第 '+q.number+' 题'} onClick={()=>moveQuestion(q.id,-1)}>提前</button><button disabled={busy || index === paper.questions.length-1} aria-label={'推后第 '+q.number+' 题'} onClick={()=>moveQuestion(q.id,1)}>推后</button></div>}
                 {q.needsReview && <small className="badge">请先核对识别内容</small>}
               </div>
               <button

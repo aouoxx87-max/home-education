@@ -199,7 +199,7 @@ export function Review({ paper, initial, close, onExpired }: Props) {
             </>
           ) : (
             <>
-              {(q.needsReview || !!q.warnings?.length) && <label className="notice caution"><input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} />已对照原图核对疑点：{q.warnings?.join('；') || '题意与配图'}</label>}
+              {(dirty || q.needsReview || !!q.warnings?.length) && <label className="notice caution"><input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} />已对照原图核对疑点：{q.warnings?.join('；') || '题意与配图'}</label>}
               {uncertain && (
                 <div className="notice caution">
                   <TriangleAlert />

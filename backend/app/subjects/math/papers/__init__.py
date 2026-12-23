@@ -1,4 +1,5 @@
 import hashlib
+import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -22,7 +23,9 @@ from pydantic import BaseModel, Field
 
 from app.session.router import LIBRARY_COOKIE, SESSION_COOKIE
 from app.session.service import sessions
+
 from . import bank, vision
+from .documents import needs_review
 from .models import Revision
 from .storage import database, detail, initialize, owned, process, root
 
@@ -198,15 +201,12 @@ def revise(owner: Owner, paper_id: PaperId, position: int, revision: Revision):
             + " WHERE q.library=? AND q.paper=? AND q.position=?",
             (owner, paper_id, position),
         ).fetchone()
-        if not row or row["revision"] != revision.version:
+        if not row or row["revision"] != revision.version or row["id"] != revision.id:
             raise HTTPException(409, "题目已更新，请保留修改，重新打开后核对")
-        e = revision.model_dump(exclude={"version", "confirm", "reviewed"})
+        e = revision.model_dump(exclude={"id", "version", "confirm", "reviewed"})
         e["source"] = "manual"
-        import json
-
         previous = json.loads(row["editor"])
         e["warnings"] = previous.get("warnings", [])
-        from .documents import needs_review
 
         if revision.confirm and needs_review(e) and not revision.reviewed:
             raise HTTPException(422, "请明确核对原图与配图疑点后再确认")
@@ -254,4 +254,38 @@ def add_question(owner: Owner, paper_id: PaperId, body: Add):
                 "warnings": ["请对照原图补全题号、题干、题框和配图"],
             },
         )
+    return detail(owner, paper_id)
+
+
+Key = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+
+
+class Move(BaseModel):
+    order: list[Key] = Field(min_length=2, max_length=200)
+    id: Key
+    direction: Literal[-1, 1]
+
+
+@router.post("/{paper_id}/order")
+def move(owner: Owner, paper_id: PaperId, body: Move):
+    with database() as db:
+        editable(db, owner, paper_id)
+        ids = [
+            r[0]
+            for r in db.execute(
+                "SELECT id FROM bank_questions WHERE paper=? ORDER BY position",
+                (paper_id,),
+            )
+        ]
+        if ids != body.order or body.id not in ids:
+            raise HTTPException(409, "题序已更新，请刷新后核对")
+        old = ids.index(body.id)
+        target = old + body.direction
+        if not 0 <= target < len(ids):
+            raise HTTPException(422, "不能移出当前试卷")
+        db.execute("UPDATE bank_questions SET position=-1 WHERE id=?", (body.id,))
+        db.execute(
+            "UPDATE bank_questions SET position=? WHERE id=?", (old, ids[target])
+        )
+        db.execute("UPDATE bank_questions SET position=? WHERE id=?", (target, body.id))
     return detail(owner, paper_id)

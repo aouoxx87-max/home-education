@@ -4,13 +4,13 @@ import time
 from threading import Event
 
 import pytest
+from conftest import login
 from fastapi.testclient import TestClient
 from PIL import Image
+from test_vision import candidate, parse
 
 from app.main import app
 from app.subjects.math.papers import storage, vision
-from conftest import login
-from test_vision import candidate, parse
 
 BASE = "/api/subjects/math/papers"
 
@@ -24,7 +24,7 @@ def student():
 
 
 def send(c, **overrides):
-    data = dict(consent="send-to-ark", requestId="request-1")
+    data = {"consent": "send-to-ark", "requestId": "request-1"}
     data.update(overrides)
     buf = io.BytesIO()
     Image.new("RGB", (401, 303), "yellow").save(buf, "PNG")
@@ -147,4 +147,28 @@ def test_missing_figure_requires_review(student, monkeypatch):
             path + "/questions/0", json=dict(q, confirm=True, reviewed=True)
         ).status_code
         == 200
+    )
+
+
+def test_reorder_is_stable_and_rejects_stale_edits(student, monkeypatch):
+    a = candidate()
+    b = dict(
+        candidate(),
+        id="other",
+        number=a["number"],
+        bbox=[0, 0, 1000, 99],
+        blocks=[{"kind": "text", "text": "另一主问题"}],
+        figures=[],
+    )
+    monkeypatch.setattr(vision, "transcribe", lambda *_: parse(a, b))
+    c = student
+    path = BASE + "/" + send(c).json()["id"]
+    first, second = done(c, path)["questions"]
+    move = {"order": [first["id"], second["id"]], "id": first["id"], "direction": 1}
+    assert (
+        c.post(path + "/order", json=move).json()["questions"][1]["id"] == first["id"]
+    )
+    assert c.post(path + "/order", json=move).status_code == 409
+    assert (
+        c.put(path + "/questions/0", json=dict(first, confirm=False)).status_code == 409
     )

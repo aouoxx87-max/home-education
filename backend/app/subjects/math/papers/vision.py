@@ -5,7 +5,6 @@ import http.client
 import io
 import json
 import os
-import socket
 import time
 from email.utils import parsedate_to_datetime
 from typing import Annotated, Any, Literal
@@ -130,7 +129,7 @@ def transcribe(page, mode):
         if choice["finish_reason"] != "stop":
             raise Fault("truncated", "方舟输出未完成，请拆页重试或人工补题")
         return parse(choice["message"]["content"], mode)
-    except (TimeoutError, socket.timeout):
+    except TimeoutError:
         raise Fault("timeout", "方舟请求超时，可主动重试") from None
     except (OSError, http.client.HTTPException):
         raise Fault("network", "方舟连接失败，可主动重试") from None
@@ -220,6 +219,8 @@ def editor(q):
             seen.add(b.ref)
     if set(regions) != seen:
         warnings.append("有图未引用，请核对阅读顺序并补图")
+    if min(q.bbox[:2]) <= 0 or max(q.bbox[2:]) >= 1000:
+        warnings.append("题框接触纸面边缘，请核对题目是否截断")
     if not q.number.strip():
         warnings.append("原题号不清晰")
     return {
@@ -239,14 +240,24 @@ def parse(content, mode):
         page = Page.model_validate_json(content)
     except ValidationError:
         raise Fault("invalid_json", "方舟页面结构无效，请核对原图") from None
-    questions, ids, warnings = [], set(), list(page.warnings)
+    questions, ids, warnings = [], {}, list(page.warnings)
+    figure_owners = {}
     for index, raw in enumerate(page.questions, 1):
         try:
             q = Source.model_validate(raw)
             item = editor(q)
             if q.id in ids:
-                item["warnings"].append("模型局部题目标识重复")
-            ids.add(q.id)
+                for entry in (item, ids[q.id]):
+                    entry["warnings"].append("模型局部题目标识重复")
+            ids[q.id] = item
+            for figure in q.figures:
+                fid = figure.get("id") if isinstance(figure, dict) else None
+                if not isinstance(fid, str):
+                    continue
+                if fid in figure_owners and figure_owners[fid] is not item:
+                    for entry in (item, figure_owners[fid]):
+                        entry["warnings"].append("跨题图标识重复，请检查配图归属")
+                figure_owners[fid] = item
             for other in questions:
                 if overlap(item["box"], other["box"]) > 0.18:
                     for e in (item, other):

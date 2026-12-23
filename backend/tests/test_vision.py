@@ -8,20 +8,20 @@ from app.subjects.math.papers import vision
 
 
 def candidate():
-    return dict(
-        id="one",
-        number="7",
-        category="应用题",
-        bbox=[10, 100, 980, 999],
-        blocks=[{"kind": "text", "text": "如图。"}, {"kind": "figure", "ref": "a"}],
-        figures=[dict(id="a", owner="one", bbox=[30, 120, 600, 500])],
-        warnings=[],
-    )
+    return {
+        "id": "one",
+        "number": "7",
+        "category": "应用题",
+        "bbox": [10, 100, 980, 999],
+        "blocks": [{"kind": "text", "text": "如图。"}, {"kind": "figure", "ref": "a"}],
+        "figures": [{"id": "a", "owner": "one", "bbox": [30, 120, 600, 500]}],
+        "warnings": [],
+    }
 
 
 def parse(*questions, mode="page"):
     return vision.parse(
-        json.dumps(dict(schemaVersion=1, questions=questions, warnings=[])), mode
+        json.dumps({"schemaVersion": 1, "questions": questions, "warnings": []}), mode
     )
 
 
