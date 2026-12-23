@@ -1,4 +1,5 @@
 import os
+import secrets
 
 from fastapi import APIRouter, Cookie, Response
 
@@ -6,6 +7,7 @@ from app.session import service
 from app.session.schemas import Credentials, Student
 
 SESSION_COOKIE = os.getenv("XINGYA_SESSION_COOKIE", "session")
+LIBRARY_COOKIE = os.getenv("XINGYA_LIBRARY_COOKIE", "paper_library")
 router = APIRouter(tags=["会话"])
 
 
@@ -14,8 +16,13 @@ async def login(
     credentials: Credentials,
     response: Response,
     session: str = Cookie("", alias=SESSION_COOKIE),
+    paper_library: str = Cookie("", alias=LIBRARY_COOKIE),
 ) -> Student:
-    token = service.start_session(credentials, session)
+    library = paper_library or secrets.token_urlsafe(32)
+    token = service.start_session(credentials, session, library)
+    response.set_cookie(
+        LIBRARY_COOKIE, library, httponly=True, samesite="strict", max_age=365 * 86400
+    )
     response.set_cookie(
         key=SESSION_COOKIE,
         value=token,

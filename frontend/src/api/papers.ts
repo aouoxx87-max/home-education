@@ -1,9 +1,25 @@
+import type { Geometry, QuestionDocument } from './math'
 export type Box = [number, number, number, number]
-export type Writing = { kind: 'option' | 'text' | 'formula', text: string, uncertain: number[] }
-export type Figure = { kind: 'figure', box: Box, file: string }
+export type Writing = {
+  kind: 'option' | 'text' | 'formula' | 'subquestion'
+  text: string
+  uncertain: number[]
+}
+export type Figure = { kind: 'figure'; box: Box; file: string; assetId?: string }
+export const figureAsset = (id: string) => '/api/subjects/math/assets/' + id
 export type Block = Writing | Figure
 
 export interface Question {
+  id: string
+  versionId: string
+  document: QuestionDocument
+  source?: 'ark' | 'manual'
+  warnings?: string[]
+  needsReview: boolean
+  topic?: string
+  answers?: Record<string, string>
+  explanation?: string
+  geometry?: Geometry | null
   number: string
   category: string
   position: number
@@ -14,6 +30,12 @@ export interface Question {
 }
 
 export interface Paper {
+  warnings: string[]
+  attempt: number
+  elapsed: number
+  retry_after: number
+  alternatives: { attempt: number; ordinal: number; questionId?: string; editor: Pick<Question,'number'|'blocks'|'box'> }[]
+  mode: 'page' | 'single'
   id: string
   name: string
   stage: 'correct' | 'layout' | 'read' | 'ready' | 'failed'
@@ -22,7 +44,7 @@ export interface Paper {
   questions: Question[]
 }
 
-export type Recent = Pick<Paper, 'id' | 'name' | 'stage'> & { total: number, pending: number }
+export type Recent = Pick<Paper, 'id' | 'name' | 'stage'> & { total: number; pending: number }
 export const endpoint = '/api/subjects/math/papers'
 export const asset = (id: string, name = 'page.png') => endpoint + '/' + id + '/files/' + name
 
@@ -42,5 +64,5 @@ export function message(error: unknown, onExpired: () => void) {
 }
 
 export function pending(paper: Paper) {
-  return paper.questions.filter(q => !q.confirmed)
+  return paper.questions.filter((q) => !q.confirmed)
 }

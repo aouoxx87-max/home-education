@@ -1,15 +1,16 @@
 import hashlib
-import io
-import secrets
+import json
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import (
     APIRouter,
     Cookie,
     Depends,
+    Form,
     HTTPException,
     Path,
     Query,
@@ -18,9 +19,13 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.responses import FileResponse
-from PIL import Image
+from pydantic import BaseModel, Field
 
-from .images import save_figures
+from app.session.router import LIBRARY_COOKIE, SESSION_COOKIE
+from app.session.service import sessions
+
+from . import bank, vision
+from .documents import needs_review
 from .models import Revision
 from .storage import database, detail, initialize, owned, process, root
 
@@ -28,7 +33,7 @@ from .storage import database, detail, initialize, owned, process, root
 @asynccontextmanager
 async def lifespan(app):
     initialize()
-    with ThreadPoolExecutor(max_workers=1) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool:
         app.state.paper_pool = pool
         yield
 
@@ -36,19 +41,16 @@ async def lifespan(app):
 router = APIRouter(prefix="/papers", lifespan=lifespan)
 
 
-def library(response: Response, paper_library: str = Cookie("")) -> str:
-    # 体验账号为所有人共用，另以持久的浏览器凭证隔离试卷。
+def library(
+    response: Response,
+    session: str = Cookie("", alias=SESSION_COOKIE),
+    paper_library: str = Cookie("", alias=LIBRARY_COOKIE),
+) -> str:
     response.headers["Cache-Control"] = "no-store"
-    if not paper_library:
-        paper_library = secrets.token_urlsafe(32)
-        response.set_cookie(
-            "paper_library",
-            paper_library,
-            httponly=True,
-            samesite="strict",
-            max_age=365 * 86400,
-        )
-    return hashlib.sha256(paper_library.encode()).hexdigest()
+    owner = hashlib.sha256(paper_library.encode()).hexdigest()
+    if not paper_library or sessions.get(session, (0, ""))[1] != owner:
+        raise HTTPException(401, "试卷库凭证已变更，请重新登录")
+    return owner
 
 
 Owner = Annotated[str, Depends(library)]
@@ -59,15 +61,14 @@ PaperId = Annotated[str, Path(pattern="^[0-9a-f]{32}$")]
 def recent(owner: Owner):
     with database() as db:
         rows = db.execute(
-            """
-            SELECT p.id,p.name,p.stage,p.created,COUNT(q.position) AS total,
-                   COUNT(q.position) FILTER (WHERE q.confirmed=0) AS pending
-            FROM papers p LEFT JOIN questions q ON p.id=q.paper
-            WHERE p.owner=? GROUP BY p.id ORDER BY p.rowid DESC
-        """,
+            """SELECT p.id,p.name,p.stage,p.created,COUNT(q.position) AS total,
+            COUNT(q.position) FILTER (WHERE v.confirmed=0) AS pending FROM papers p
+            LEFT JOIN bank_questions q ON p.id=q.paper LEFT JOIN question_versions v ON v.question_id=q.id
+            AND v.revision=(SELECT MAX(revision) FROM question_versions WHERE question_id=q.id)
+            WHERE p.owner=? GROUP BY p.id ORDER BY p.rowid DESC""",
             (owner,),
         )
-        return [dict(row) for row in rows]
+        return [dict(r) for r in rows]
 
 
 @router.post("", status_code=202)
@@ -75,53 +76,57 @@ def upload(
     request: Request,
     owner: Owner,
     file: UploadFile,
+    consent: Annotated[Literal["send-to-ark"], Form()],
+    requestId: Annotated[str, Form(pattern=r"^[a-zA-Z0-9-]{8,80}$")],
+    mode: Literal["single", "page"] = "page",
     rotation: Annotated[int, Query(ge=0, le=270, multiple_of=90)] = 0,
 ):
-    data = validate_upload(file)
-    digest = hashlib.sha256(data).hexdigest()
-    paper_id = uuid4().hex
-    with database() as db:
-        inserted = db.execute(
-            "INSERT OR IGNORE INTO papers(id,owner,digest,name,size,rotation) VALUES(?,?,?,?,?,?)",
-            (
-                paper_id,
-                owner,
-                digest,
-                (file.filename or "试卷")[:200],
-                len(data),
-                rotation,
-            ),
-        )
-        if not inserted.rowcount:
-            existing = db.execute(
-                "SELECT id FROM papers WHERE owner=? AND digest=? AND rotation=?",
-                (owner, digest, rotation),
-            ).fetchone()
-            return {"id": existing["id"]}
-        folder = root() / paper_id
-        folder.mkdir(mode=0o700)
-        (folder / "original").write_bytes(data)
-    request.app.state.paper_pool.submit(process, paper_id, rotation)
-    return {"id": paper_id}
-
-
-def validate_upload(file: UploadFile) -> bytes:
-    limit = 16 * 1024 * 1024
-    data = file.file.read(limit + 1)
-    if len(data) > limit:
+    data = file.file.read(16 * 1024 * 1024 + 1)
+    if len(data) > 16 * 1024 * 1024:
         raise HTTPException(413, "图片不能超过 16 MB")
+    digest = hashlib.sha256(data).hexdigest()
+    page, orientation = vision.prepare(data, rotation)
+    paper_id = uuid4().hex
+    # 原图写入不占用数据库写锁；同请求竞争者仅保留赢家的文件。
+    folder = root() / paper_id
+    folder.mkdir(mode=0o700)
+    path = folder / "page.png"
+    stored = False
     try:
-        with Image.open(io.BytesIO(data), formats=["PNG", "JPEG"]) as image:
-            if (
-                image.width * image.height > 24000000
-                or min(image.size) < 100
-                or max(image.size) > min(image.size) * 8
-            ):
-                raise HTTPException(422, "请使用 2400 万像素以内的清晰整页照片")
-            image.load()
-    except (OSError, ValueError, Image.DecompressionBombError):
-        raise HTTPException(422, "请选择有效的 JPG 或 PNG 图片")
-    return data
+        page.save(path, "PNG")
+        with database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT id,digest,rotation,mode FROM papers WHERE owner=? AND request_id=?",
+                (owner, requestId),
+            ).fetchone()
+            if existing:
+                if tuple(existing)[1:] != (digest, rotation, mode):
+                    raise HTTPException(409, "请求标识已用于其他图片或方向")
+                return {"id": existing["id"]}
+            db.execute(
+                "INSERT INTO papers(id,owner,digest,name,size,rotation,mode,request_id,width,height,orientation,prompt_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    paper_id,
+                    owner,
+                    digest,
+                    (file.filename or "试卷")[:200],
+                    len(data),
+                    rotation,
+                    mode,
+                    requestId,
+                    *page.size,
+                    orientation,
+                    vision.VERSION,
+                ),
+            )
+        stored = True
+    finally:
+        if not stored:
+            path.unlink(missing_ok=True)
+            folder.rmdir()
+    request.app.state.paper_pool.submit(process, paper_id)
+    return {"id": paper_id}
 
 
 @router.get("/{paper_id}")
@@ -129,18 +134,33 @@ def get_paper(owner: Owner, paper_id: PaperId):
     return detail(owner, paper_id)
 
 
+class Retry(BaseModel):
+    consent: Literal["send-to-ark"]
+    attempt: int = Field(ge=1)
+
+
 @router.post("/{paper_id}/retry", status_code=202)
-def retry(request: Request, owner: Owner, paper_id: PaperId):
+def retry(request: Request, owner: Owner, paper_id: PaperId, body: Retry):
     with database() as db:
+        db.execute("BEGIN IMMEDIATE")
         paper = owned(db, owner, paper_id)
-        reset = db.execute(
-            "UPDATE papers SET stage='correct',boxes='[]',error='' WHERE id=? AND stage='failed'",
+        remaining = paper["retry_after"] - time.time()
+        if remaining > 0:
+            raise HTTPException(
+                429,
+                "请在限流等待结束后重试",
+                headers={"Retry-After": str(int(remaining) + 1)},
+            )
+        if body.attempt != paper["attempt"] or paper["stage"] not in (
+            "ready",
+            "failed",
+        ):
+            raise HTTPException(409, "本次尝试已经发起，请刷新查看")
+        db.execute(
+            "UPDATE papers SET stage='read',attempt=attempt+1,error='',error_code='' WHERE id=?",
             (paper_id,),
         )
-        if reset.rowcount:
-            db.execute("DELETE FROM questions WHERE paper=?", (paper_id,))
-    if reset.rowcount:
-        request.app.state.paper_pool.submit(process, paper_id, paper["rotation"])
+    request.app.state.paper_pool.submit(process, paper_id)
     return {"id": paper_id}
 
 
@@ -148,16 +168,14 @@ def retry(request: Request, owner: Owner, paper_id: PaperId):
 def asset(
     owner: Owner,
     paper_id: PaperId,
-    name: Annotated[str, Path(pattern=r"^(original|page\.png|[0-9a-f]{64}\.png)$")],
+    name: Annotated[str, Path(pattern=r"^(original|page\.png)$")],
 ):
     with database() as db:
-        paper = owned(db, owner, paper_id)
-    path = root() / paper_id / name
-    if not path.is_file():
-        raise HTTPException(404, "图片不存在")
+        owned(db, owner, paper_id)
     return FileResponse(
-        path,
-        filename=paper["name"] if name == "original" else None,
+        root() / paper_id / "page.png",
+        media_type="image/png",
+        filename="试卷.png" if name == "original" else None,
         headers={
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
@@ -165,26 +183,109 @@ def asset(
     )
 
 
+def editable(db, owner, paper_id):
+    db.execute("BEGIN IMMEDIATE")
+    paper = owned(db, owner, paper_id)
+    if paper["stage"] not in ("ready", "failed"):
+        raise HTTPException(409, "请等待识别完成")
+    return paper
+
+
 @router.put("/{paper_id}/questions/{position}")
 def revise(owner: Owner, paper_id: PaperId, position: int, revision: Revision):
     with database() as db:
-        paper = owned(db, owner, paper_id)
-        if paper["stage"] != "ready":
-            raise HTTPException(409, "请等待识别完成")
-        update = db.execute(
-            """UPDATE questions SET version=version+1,confirmed=?
-            WHERE paper=? AND position=? AND version=?""",
-            (revision.confirm, paper_id, position, revision.version),
+        editable(db, owner, paper_id)
+        row = db.execute(
+            "SELECT q.id,v.revision,v.editor "
+            + bank.LATEST
+            + " WHERE q.library=? AND q.paper=? AND q.position=?",
+            (owner, paper_id, position),
+        ).fetchone()
+        if not row or row["revision"] != revision.version or row["id"] != revision.id:
+            raise HTTPException(409, "题目已更新，请保留修改，重新打开后核对")
+        e = revision.model_dump(exclude={"id", "version", "confirm", "reviewed"})
+        e["source"] = "manual"
+        previous = json.loads(row["editor"])
+        e["warnings"] = previous.get("warnings", [])
+
+        if revision.confirm and needs_review(e) and not revision.reviewed:
+            raise HTTPException(422, "请明确核对原图与配图疑点后再确认")
+        if revision.reviewed:
+            e["warnings"] = []
+        try:
+            bank.snapshot(
+                db,
+                root() / paper_id,
+                row["id"],
+                revision.version + 1,
+                revision.confirm,
+                e,
+            )
+        except ValueError:
+            raise HTTPException(422, "填空标识或答案无效") from None
+    return detail(owner, paper_id)
+
+
+class Add(BaseModel):
+    count: int = Field(ge=0, lt=200)
+
+
+@router.post("/{paper_id}/questions", status_code=201)
+def add_question(owner: Owner, paper_id: PaperId, body: Add):
+    with database() as db:
+        editable(db, owner, paper_id)
+        count = db.execute(
+            "SELECT COUNT(*) FROM bank_questions WHERE paper=?", (paper_id,)
+        ).fetchone()[0]
+        if count != body.count:
+            raise HTTPException(409, "试卷已更新，请刷新后再补题")
+        bank.new_source(
+            db,
+            root(),
+            owner,
+            paper_id,
+            count,
+            {
+                "source": "manual",
+                "number": "",
+                "category": "其他",
+                "box": [0.0, 0.0, 1.0, 1.0],
+                "blocks": [{"kind": "text", "text": "", "uncertain": []}],
+                "warnings": ["请对照原图补全题号、题干、题框和配图"],
+            },
         )
-        if not update.rowcount:
-            raise HTTPException(409, "题目已更新，请重新打开试卷")
-        save_figures(root() / paper_id, revision)
+    return detail(owner, paper_id)
+
+
+Key = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+
+
+class Move(BaseModel):
+    order: list[Key] = Field(min_length=2, max_length=200)
+    id: Key
+    direction: Literal[-1, 1]
+
+
+@router.post("/{paper_id}/order")
+def move(owner: Owner, paper_id: PaperId, body: Move):
+    with database() as db:
+        editable(db, owner, paper_id)
+        ids = [
+            r[0]
+            for r in db.execute(
+                "SELECT id FROM bank_questions WHERE paper=? ORDER BY position",
+                (paper_id,),
+            )
+        ]
+        if ids != body.order or body.id not in ids:
+            raise HTTPException(409, "题序已更新，请刷新后核对")
+        old = ids.index(body.id)
+        target = old + body.direction
+        if not 0 <= target < len(ids):
+            raise HTTPException(422, "不能移出当前试卷")
+        db.execute("UPDATE bank_questions SET position=-1 WHERE id=?", (body.id,))
         db.execute(
-            "UPDATE questions SET content=? WHERE paper=? AND position=?",
-            (
-                revision.model_dump_json(exclude={"version", "confirm"}),
-                paper_id,
-                position,
-            ),
+            "UPDATE bank_questions SET position=? WHERE id=?", (old, ids[target])
         )
+        db.execute("UPDATE bank_questions SET position=? WHERE id=?", (target, body.id))
     return detail(owner, paper_id)

@@ -1,132 +1,174 @@
 import io
+import sys
 import time
+from threading import Event
 
-import numpy as np
 import pytest
+from conftest import login
 from fastapi.testclient import TestClient
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
+from test_vision import candidate, parse
 
 from app.main import app
-from app.subjects.math.papers import storage
-from app.subjects.math.papers.recognition import divide, recognize
+from app.subjects.math.papers import storage, vision
 
 BASE = "/api/subjects/math/papers"
 
 
 @pytest.fixture
 def student():
-    with TestClient(app) as client:
-        assert client.get(BASE).status_code == 401
-        client.post("/api/session", json={"account": "star", "password": "123456"})
-        assert client.get(BASE).json() == []
-        yield client
-        client.delete("/api/session")
+    with TestClient(app) as c:
+        assert c.get(BASE).status_code == 401
+        login(c)
+        yield c
 
 
-def sheet():
-    page = Image.new("RGB", (1000, 750), "white")
-    draw = ImageDraw.Draw(page)
-    for i, text in enumerate(
-        ["8.  45 + 32 =", "9.  (     )", "A. 20    B. 30   C. 40", "10.  12 + 24 ="]
-    ):
-        draw.text(
-            (75, 75 + i * 135), text, font=ImageFont.load_default(54), fill="black"
-        )
-    data = io.BytesIO()
-    page.save(data, "PNG")
-    return data.getvalue()
-
-
-def wait_for(client, path, stage):
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        paper = client.get(path).json()
-        if paper["stage"] in ("ready", "failed"):
-            assert paper["stage"] == stage
-            return paper
-        time.sleep(0.04)
-    pytest.fail("识别超时")
-
-
-def test_real_ocr_and_revision(student):
-    data = sheet()
-    files = {"file": ("试卷.png", data)}
-    assert student.post(BASE + "?rotation=37", files=files).status_code == 422
-    result = student.post(BASE + "?rotation=0", files=files).json()
-    path = BASE + "/" + result["id"]
-    assert student.post(BASE, files=files).json() == result
-    paper = wait_for(student, path, "ready")
-    questions = paper["questions"]
-    assert [q["number"] for q in questions] == ["8", "9", "10"]
-    assert questions[0]["blocks"][0]["kind"] == "formula"
-    assert questions[0]["blocks"][0]["text"].replace(" ", "") == "45+32="
-    assert [b["kind"] for b in questions[1]["blocks"]] == [
-        "text",
-        "option",
-        "option",
-        "option",
-    ]
-    assert student.get(path + "/files/original").content == data
-    target = path + "/questions/0"
-    change = dict(questions[0], confirm=False)
-    change["blocks"].append(
-        {"kind": "figure", "box": [0.1, 0.1, 0.5, 0.2], "file": "../bad"}
+def send(c, **overrides):
+    data = {"consent": "send-to-ark", "requestId": "request-1"}
+    data.update(overrides)
+    buf = io.BytesIO()
+    Image.new("RGB", (401, 303), "yellow").save(buf, "PNG")
+    return c.post(
+        BASE, data=data, files={"file": ("synthetic.png", buf.getvalue(), "image/png")}
     )
-    draft = student.put(target, json=change).json()["questions"][0]
-    assert not draft["confirmed"]
-    assert student.put(target, json=change).status_code == 409
+
+
+def done(c, path):
+    for _ in range(500):
+        p = c.get(path).json()
+        if p["stage"] in ("failed", "ready"):
+            return p
+        time.sleep(0.01)
+    pytest.fail("未完成")
+
+
+def retry(c, path, attempt):
+    return c.post(path + "/retry", json={"attempt": attempt, "consent": "send-to-ark"})
+
+
+def test_consent_concurrency_isolation_and_revisions(student, monkeypatch):
+    calls = []
+    gate = Event()
+
+    def model(page, mode):
+        calls.append(mode)
+        gate.wait(3)
+        return parse(candidate())
+
+    monkeypatch.setattr(vision, "transcribe", model)
+    c = student
+    assert send(c, consent="no").status_code == 422 and not calls
+    path = BASE + "/" + send(c).json()["id"]
+    assert c.get(path).status_code == 200
+    assert send(c).json()["id"] == path.rsplit("/", 1)[1]
     assert (
-        student.put(
-            target, json=dict(draft, confirm=True, box=[1, 0, 0, 1])
+        c.post(path + "/retry").status_code == 422
+        and retry(c, path, 1).status_code == 409
+    )
+    gate.set()
+    p = done(c, path)
+    assert p["stage"] == "ready" and calls == ["page"]
+    q = p["questions"][0]
+    target = path + "/questions/0"
+    aid = q["blocks"][1]["assetId"]
+    asset = "/api/subjects/math/assets/" + aid
+    assert Image.open(io.BytesIO(c.get(asset).content)).size == (229, 116)
+    assert q["document"]["blocks"][1]["assetId"] == aid
+    q["blocks"].reverse()
+    q["blocks"][0]["box"] = [0.1, 0.2, 0.5, 0.4]
+    q["blocks"][1]["text"] = "人工保留"
+    saved = c.put(target, json=dict(q, confirm=True))
+    assert saved.status_code == 200
+    assert c.put(target, json=dict(q, confirm=True)).status_code == 409
+    r = saved.json()["questions"][0]
+    qsel = {"questions": [{"id": r["id"], "versionId": r["versionId"]}]}
+    assert c.post(path + "/mistakes", json=qsel).json()["added"] == 1
+    assert retry(c, path, 1).status_code == 202 and retry(c, path, 1).status_code == 409
+    p = done(c, path)
+    assert (
+        len(p["alternatives"]) == 1
+        and len(p["questions"]) == 1
+        and p["questions"][0] == r
+    )
+    assert c.post(path + "/mistakes", json=qsel).json() == {"added": 0, "existing": 1}
+    assert c.post(path + "/questions", json={"count": 1}).status_code == 201
+    assert c.post(path + "/questions", json={"count": 1}).status_code == 409
+    for mod in (
+        "cv2",
+        "rapidocr_onnxruntime",
+        "app.subjects.math.papers.images",
+        "app.subjects.math.papers.recognition",
+    ):
+        assert mod not in sys.modules
+    c.cookies.clear()
+    login(c)
+    for url in (path, asset, path + "/files/page.png", path + "/files/original"):
+        assert c.get(url).status_code == 404
+    assert retry(c, path, 2).status_code == 404
+
+
+def test_failure_recovery_cooldown_and_restart(student, monkeypatch):
+    calls = []
+
+    def failure(*_):
+        calls.append(1)
+        raise vision.Fault("rate_limit", "限流", 3)
+
+    monkeypatch.setattr(vision, "transcribe", failure)
+    c = student
+    path = BASE + "/" + send(c).json()["id"]
+    p = done(c, path)
+    assert p["error_code"] == "rate_limit" and retry(c, path, 1).status_code == 429
+    assert c.get(path + "/files/page.png").headers["content-type"] == "image/png"
+    assert c.post(path + "/questions", json={"count": 0}).status_code == 201
+    with storage.database() as db:
+        db.execute("UPDATE papers SET stage='read',retry_after=0")
+    storage.initialize()
+    p = c.get(path).json()
+    assert p["error_code"] == "interrupted" and calls == [1]
+    monkeypatch.setattr(vision, "transcribe", lambda *_: parse(candidate()))
+    assert retry(c, path, 1).status_code == 202
+    assert len(done(c, path)["alternatives"]) == 1
+
+
+def test_missing_figure_requires_review(student, monkeypatch):
+    q = candidate()
+    q["figures"] = []
+    monkeypatch.setattr(vision, "transcribe", lambda *_: parse(q))
+    c = student
+    path = BASE + "/" + send(c).json()["id"]
+    q = done(c, path)["questions"][0]
+    assert q["needsReview"]
+    body = {"questions": [{"id": q["id"], "versionId": q["versionId"]}]}
+    assert c.post(path + "/mistakes", json=body).status_code == 409
+    assert c.put(path + "/questions/0", json=dict(q, confirm=True)).status_code == 422
+    assert (
+        c.put(
+            path + "/questions/0", json=dict(q, confirm=True, reviewed=True)
         ).status_code
-        == 422
+        == 200
     )
-    assert student.put(target, json=dict(draft, confirm=True)).json()["questions"][0][
-        "confirmed"
-    ]
-    student.post(path + "/retry")
-    assert student.get(BASE).json()[0]["pending"] == 2
-    figure = path + "/files/" + draft["blocks"][1]["file"]
-    assert student.get(figure).status_code == 200
-    student.cookies.delete("paper_library")
-    assert student.get(BASE).json() == []
-    for url in (path, figure, path + "/files/original"):
-        assert student.get(url).status_code == 404
-    assert student.put(target, json=change).status_code == 404
-    assert student.post(path + "/retry").status_code == 404
 
 
-def test_retry_after_interrupted_save(student, monkeypatch):
-    assert student.post(BASE, files={"file": ("bad.png", b"abc")}).status_code == 422
-    save = storage.save_figures
-
-    def fail_second(folder, q):
-        if q.number == "9":
-            raise OSError("写入中断")
-        save(folder, q)
-
-    monkeypatch.setattr(storage, "save_figures", fail_second)
-    path = (
-        BASE
-        + "/"
-        + student.post(BASE, files={"file": ("retry.png", sheet())}).json()["id"]
+def test_reorder_is_stable_and_rejects_stale_edits(student, monkeypatch):
+    a = candidate()
+    b = dict(
+        candidate(),
+        id="other",
+        number=a["number"],
+        bbox=[0, 0, 1000, 99],
+        blocks=[{"kind": "text", "text": "另一主问题"}],
+        figures=[],
     )
-    assert len(wait_for(student, path, "failed")["questions"]) == 1
-    monkeypatch.setattr(storage, "save_figures", save)
-    student.post(path + "/retry")
-    student.post(path + "/retry")
-    assert len(wait_for(student, path, "ready")["questions"]) == 3
-
-
-def test_stacked_fraction_in_reading_order():
-    sheet = Image.new("RGB", (1000, 450), "white")
-    d = ImageDraw.Draw(sheet)
-    font = ImageFont.load_default(52)
-    d.text((70, 155), "1.   18 +", font=font, fill="black")
-    d.text((342, 155), "= (    )", font=font, fill="black")
-    d.line((251, 182, 310, 182), fill="black", width=4)
-    for top, num in ((130, "2"), (199, "5")):
-        d.text((268, top), num, font=ImageFont.load_default(40), fill="black")
-    page = np.array(sheet)
-    q = recognize(page, divide(page)[0])
-    assert "2/5" in [block.text for block in q.blocks if block.kind == "formula"]
+    monkeypatch.setattr(vision, "transcribe", lambda *_: parse(a, b))
+    c = student
+    path = BASE + "/" + send(c).json()["id"]
+    first, second = done(c, path)["questions"]
+    move = {"order": [first["id"], second["id"]], "id": first["id"], "direction": 1}
+    assert (
+        c.post(path + "/order", json=move).json()["questions"][1]["id"] == first["id"]
+    )
+    assert c.post(path + "/order", json=move).status_code == 409
+    assert (
+        c.put(path + "/questions/0", json=dict(first, confirm=False)).status_code == 409
+    )
