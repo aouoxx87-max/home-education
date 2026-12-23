@@ -19,6 +19,8 @@ export function Upload({ open, onExpired }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const input = useRef<HTMLInputElement>(null)
+  const sent = useRef(false), requestId = useRef('')
+  function resetRequest() { requestId.current = crypto.randomUUID() }
 
   useEffect(() => {
     if (!file) return
@@ -34,6 +36,8 @@ export function Upload({ open, onExpired }: Props) {
   }, [onExpired])
 
   function choose(next?: File) {
+    if (sent.current) return
+    resetRequest()
     setDragging(false)
     setRotation(0)
     setError('')
@@ -45,6 +49,8 @@ export function Upload({ open, onExpired }: Props) {
   }
 
   async function start(id?: string) {
+    if (sent.current) return
+    sent.current = true
     try {
       setBusy(true)
       setError('')
@@ -52,6 +58,8 @@ export function Upload({ open, onExpired }: Props) {
       if (!id && file) {
         const body = new FormData()
         body.append('file', file)
+        body.append('consent', 'send-to-ark')
+        body.append('requestId', requestId.current)
         id = (
           await request<{ id: string }>('?rotation=' + rotation + '&mode=' + mode, { method: 'POST', body })
         ).id
@@ -59,6 +67,7 @@ export function Upload({ open, onExpired }: Props) {
       open(await request<Paper>('/' + id), resume)
     } catch (e) {
       setError(message(e, onExpired))
+      sent.current = false
       setBusy(false)
     }
   }
@@ -70,7 +79,7 @@ export function Upload({ open, onExpired }: Props) {
           <h2>上传错题</h2>
           <label>
             图片类型　
-            <select aria-label="图片类型" value={mode} onChange={(e) => setMode(e.target.value)}>
+            <select aria-label="图片类型" value={mode} disabled={busy} onChange={(e) => { resetRequest(); setMode(e.target.value) }}>
               <option value="page">一页试卷</option>
               <option value="single">一道题</option>
             </select>
@@ -125,7 +134,7 @@ export function Upload({ open, onExpired }: Props) {
               <h3>{file.name}</h3>
               <p>第 1 页 · {Math.ceil(file.size / 1024)} KB</p>
             </div>
-            <button className="outlined" disabled={busy} onClick={() => setRotation((rotation + 90) % 360)}>
+            <button className="outlined" disabled={busy} onClick={() => { resetRequest(); setRotation((rotation + 90) % 360) }}>
               <RotateCw />
               旋转
             </button>
@@ -135,6 +144,7 @@ export function Upload({ open, onExpired }: Props) {
             </button>
           </div>
         )}
+        <p className="notice">所选图片将发送至火山方舟进行识别，请先遮挡姓名、学校等个人信息。预览、删除或重新选择不会发送；点击开始识别仅授权本次所选图。</p>
         {error && <p role="alert">{error}</p>}
         <div className="bar">
           <p>识别后自动保存，可稍后校对</p>

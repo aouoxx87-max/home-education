@@ -65,6 +65,7 @@ export function Preview({ paper, current, crop, select, adjust }: Props) {
       {paper.stage === 'correct' ? <p className="waiting">正在校正照片…</p> :
         <div className="page-image" ref={page} style={{ width: zoom + '%' }}>
           <img src={asset(paper.id)} alt="校正后的试卷" onLoad={locate} draggable={false} />
+          {!crop && current?.blocks.map((b,i) => b.kind === 'figure' && <div key={'figure'+i} aria-label="模型或人工图框" style={{position:'absolute',pointerEvents:'none',border:'2px dashed #cb6028',left:b.box[0]*100+'%',top:b.box[1]*100+'%',width:(b.box[2]-b.box[0])*100+'%',height:(b.box[3]-b.box[1])*100+'%',zIndex:2}} />)}
           {paper.boxes.map((original, i) => {
             const q = paper.questions[i]
             const editing = active === i

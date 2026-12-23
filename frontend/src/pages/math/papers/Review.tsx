@@ -13,7 +13,7 @@ import {
   TriangleAlert,
 } from 'lucide-react'
 import {
-  asset,
+  asset, figureAsset,
   message,
   pending,
   request,
@@ -36,6 +36,7 @@ interface Props {
 export function Review({ paper, initial, close, onExpired }: Props) {
   const [latest, setLatest] = useState(paper)
   const [q, edit] = useState(paper.questions[initial])
+  const [reviewed, setReviewed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [ratio, setRatio] = useState(1)
@@ -62,11 +63,12 @@ export function Review({ paper, initial, close, onExpired }: Props) {
         data = await request<Paper>('/' + latest.id + '/questions/' + q.position, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...q, confirm: action === 'confirm' }),
+          body: JSON.stringify({ ...q, reviewed, confirm: action === 'confirm' }),
         })
         setLatest(data)
       }
       if (action === 'back' || action === 'confirm') return close(data)
+      setReviewed(false)
       edit(data.questions[typeof action === 'number' ? action : q.position])
     } catch (e) {
       setError(message(e, onExpired))
@@ -197,6 +199,7 @@ export function Review({ paper, initial, close, onExpired }: Props) {
             </>
           ) : (
             <>
+              {(q.needsReview || !!q.warnings?.length) && <label className="notice caution"><input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} />已对照原图核对疑点：{q.warnings?.join('；') || '题意与配图'}</label>}
               {uncertain && (
                 <div className="notice caution">
                   <TriangleAlert />
@@ -243,8 +246,8 @@ export function Review({ paper, initial, close, onExpired }: Props) {
                     </span>
                     {block.kind === 'figure' ? (
                       <div className="illustration">
-                        {block.file ? (
-                          <img src={asset(paper.id, block.file)} alt="题目配图" />
+                        {block.assetId || block.file ? (
+                          <img src={block.assetId ? figureAsset(block.assetId) : asset(paper.id, block.file)} alt="题目配图" />
                         ) : (
                           <p>已调整配图，保存后更新</p>
                         )}

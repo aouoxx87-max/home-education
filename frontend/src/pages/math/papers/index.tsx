@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, brief } from '../../../api/math'
-import { message, request, type Paper } from '../../../api/papers'
+import { asset, message, request, type Box, type Paper } from '../../../api/papers'
+import { Dialog } from '../../../components/dialog'
 import { Review } from './Review'
 import { Upload } from './Upload'
 import { QuestionRenderer } from '../QuestionRenderer'
@@ -20,7 +21,7 @@ export function Papers({
     [selected, pick] = useState<string[]>([]),
     [err, fail] = useState(''),
     [busy, wait] = useState(false),
-    [tick, reload] = useState(0)
+    [tick, reload] = useState(0), [confirmRetry, showRetry] = useState(false)
   useEffect(() => {
     if (!id) return
     let first = true,
@@ -49,11 +50,24 @@ export function Papers({
   async function retry() {
     try {
       fail('')
-      if (paper?.stage === 'failed') await request('/' + id + '/retry', { method: 'POST' })
+      if (paper && confirmRetry) {
+        wait(true)
+        await request('/' + id + '/retry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ attempt: paper.attempt, consent: 'send-to-ark' }) })
+        showRetry(false)
+      }
       reload(tick + 1)
     } catch (e) {
       fail(message(e, onExpired))
-    }
+      showRetry(false)
+    } finally { wait(false) }
+  }
+  async function supplement() {
+    if (!paper) return
+    wait(true)
+    try {
+      const p = await request<Paper>('/' + id + '/questions', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({count:paper.questions.length}) })
+      set(p); edit(p.questions.length - 1)
+    } catch(e) { fail(message(e,onExpired)) } finally { wait(false) }
   }
   async function collect() {
     if (!paper) return
@@ -117,26 +131,32 @@ export function Papers({
               ? '勾选后加入历史错题。未勾选的题仍保留在上传记录。'
               : '每识别一题就保存一题，可以先返回历史错题。'}
           </p>
+          <p>火山方舟 · 第 {paper.attempt} 次识别{paper.elapsed > 0 ? ` · ${paper.elapsed} 秒` : ''}　<a href={asset(paper.id)} target="_blank" rel="noreferrer">查看定向原图</a></p>
+          {paper.warnings.map((w,i) => <p key={i} className="notice caution">{w}</p>)}
+          {paper.alternatives.map(a => <details key={`${a.attempt}:${a.ordinal}`} className="notice"><summary>第 {a.attempt} 次候选 · {a.editor.number || '无题号'}（未覆盖原记录）</summary>
+            <p>请与下方现有记录对照。需要采用时请人工校对或补题。</p>
+            {a.editor.blocks.map((b,i)=>b.kind === 'figure' ? <RegionCrop key={i} id={paper.id} box={b.box}/> : <p key={i}>{b.text}</p>)}
+          </details>)}
           {paper.questions.map((q) => (
             <div className="select-row" key={q.id}>
               <input
                 type="checkbox"
                 aria-label={'选择第 ' + q.number + ' 题'}
                 checked={selected.includes(q.id)}
-                disabled={busy || paper.stage !== 'ready'}
+                disabled={busy || !['ready','failed'].includes(paper.stage)}
                 onChange={(e) =>
                   pick(e.target.checked ? [...selected, q.id] : selected.filter((k) => k !== q.id))
                 }
               />
               <div>
-                <strong>第 {q.number} 题</strong>
+                <strong>第 {q.number || '？'} 题</strong>　<small>{q.source === 'manual' ? '人工校对版本' : '方舟自动结果'}</small>
                 <div className="select-preview" aria-label={brief(q.document)}>
                   <QuestionRenderer doc={q.document} />
                 </div>
                 {q.needsReview && <small className="badge">请先核对识别内容</small>}
               </div>
               <button
-                disabled={busy || paper.stage !== 'ready'}
+                disabled={busy || !['ready','failed'].includes(paper.stage)}
                 aria-label={'校对第 ' + q.number + ' 题'}
                 onClick={() => edit(q.position)}
               >
@@ -147,12 +167,14 @@ export function Papers({
           {err && <p role="alert">{err}</p>}
           {paper.stage === 'failed' && (
             <p role="alert">
-              {paper.error} <button onClick={retry}>重试识别</button>
+              {paper.error}。原图已保留。{paper.retry_after * 1000 > Date.now() && `请在 ${new Date(paper.retry_after * 1000).toLocaleTimeString()} 后重试。`}
             </p>
           )}
+          {['ready','failed'].includes(paper.stage) && <div className="m-line actions"><button disabled={busy} onClick={supplement}>手动补题</button><button disabled={busy} onClick={() => showRetry(true)}>重试识别</button></div>}
+          {confirmRetry && <Dialog title="确认再次发送这张试卷？" onClose={() => showRetry(false)}><img className="full-page" src={asset(paper.id)} alt="本次重试的图片"/><p>仅这张图片将再次发送至火山方舟。请先核对已遮挡姓名、学校等个人信息。人工版本不会被覆盖。</p><button disabled={busy} onClick={()=>showRetry(false)}>取消</button><button disabled={busy} onClick={retry}>确认发送至方舟重试</button></Dialog>}
           <div className="m-line actions">
             <a href="#math">稍后再看</a>
-            {paper.stage === 'ready' && (
+            {['ready','failed'].includes(paper.stage) && (
               <button className="m-primary" disabled={!selected.length || busy} onClick={collect}>
                 加入历史错题（{selected.length}）
               </button>
@@ -162,4 +184,9 @@ export function Papers({
       )}
     </main>
   )
+}
+
+function RegionCrop({id,box:[l,t,r,b]}:{id:string;box:Box}) {
+  const [ratio,setRatio]=useState(1)
+  return <div style={{overflow:'hidden', maxWidth:300, aspectRatio:ratio*(r-l)/(b-t)}}><img src={asset(id)} alt="候选原图裁片" onLoad={e=>setRatio(e.currentTarget.naturalWidth/e.currentTarget.naturalHeight)} style={{display:'block',width:100/(r-l)+'%',maxWidth:'none', transform:`translate(${-100*l}%,${-100*t}%)`}}/></div>
 }

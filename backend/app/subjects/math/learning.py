@@ -27,7 +27,7 @@ def collect(owner: Owner, paper_id: str, body: Selections):
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         paper = owned(db, owner, paper_id)
-        if paper["stage"] != "ready":
+        if paper["stage"] not in ("ready", "failed"):
             raise HTTPException(409, "请等待识别完成")
         added = 0
         for item in body.questions:
@@ -41,7 +41,8 @@ def collect(owner: Owner, paper_id: str, body: Selections):
                 raise HTTPException(409, "题目已更新，请重新核对")
             e = json.loads(r["editor"])
             if not r["confirmed"] and (
-                needs_review(e)
+                paper["stage"] == "failed"
+                or needs_review(e)
                 or e.get("answers")
                 or e.get("geometry")
                 or e.get("explanation")

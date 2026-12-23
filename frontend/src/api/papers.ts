@@ -5,13 +5,16 @@ export type Writing = {
   text: string
   uncertain: number[]
 }
-export type Figure = { kind: 'figure'; box: Box; file: string }
+export type Figure = { kind: 'figure'; box: Box; file: string; assetId?: string }
+export const figureAsset = (id: string) => '/api/subjects/math/assets/' + id
 export type Block = Writing | Figure
 
 export interface Question {
   id: string
   versionId: string
   document: QuestionDocument
+  source?: 'ark' | 'manual'
+  warnings?: string[]
   needsReview: boolean
   topic?: string
   answers?: Record<string, string>
@@ -27,6 +30,11 @@ export interface Question {
 }
 
 export interface Paper {
+  warnings: string[]
+  attempt: number
+  elapsed: number
+  retry_after: number
+  alternatives: { attempt: number; ordinal: number; questionId?: string; editor: Pick<Question,'number'|'blocks'|'box'> }[]
   mode: 'page' | 'single'
   id: string
   name: string
