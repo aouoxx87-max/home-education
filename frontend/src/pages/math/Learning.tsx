@@ -208,7 +208,7 @@ export function Learning({ id, onCorrect }: { id: string; onCorrect: () => void 
     <main className="m-wrap">
       <div className="m-top">
         <a href="#math">← 返回历史错题</a>
-        <small>{q && `数学　/　${q.topic}　/　第 ${q.number} 题`}</small>
+        <small>{q && `数学　/　${q.topic}${q.geometry ? `　/　第 ${q.number} 题` : ''}`}</small>
       </div>
       {err ? (
         <p role="alert">{err}</p>

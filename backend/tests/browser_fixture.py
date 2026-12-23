@@ -1,12 +1,17 @@
 """仅在无密钥的 E2E 测试进程装配模拟方舟响应；生产模块不引用本文件。"""
 
 import os
+from pathlib import Path
 
 from app.main import app  # noqa: F401
 from app.subjects.math.papers import vision
 
 
 def fake(page, mode):
+    if mode == "page" and page.size == (1050, 1100):
+        # 只回放仓库中的合成整页；没有外部连接，也不包含模型原始响应。
+        replay = Path(__file__).parent / "fixtures" / "numbered-synthetic.json"
+        return vision.parse(replay.read_text(), mode)
     if page.getextrema() == ((255, 255),) * 3:
         raise vision.Fault("upstream_503", "模拟：方舟暂不可用")
     n = 1 if mode == "single" else 4 if page.width == 1150 else 3

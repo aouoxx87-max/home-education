@@ -73,7 +73,7 @@ def detail(owner, paper_id):
                 "attempt": r[0],
                 "ordinal": r[1],
                 "questionId": r[2],
-                "editor": json.loads(r[3]),
+                "editor": bank.display_editor(r[3]),
             }
             for r in db.execute(
                 "SELECT attempt,ordinal,question_id,editor FROM alternatives WHERE paper=? ORDER BY attempt,ordinal",

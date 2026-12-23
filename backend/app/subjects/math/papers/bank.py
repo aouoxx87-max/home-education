@@ -158,8 +158,54 @@ LATEST = """FROM bank_questions q JOIN question_versions v ON v.question_id=q.id
  AND v.revision=(SELECT MAX(revision) FROM question_versions WHERE question_id=q.id)"""
 
 
+# 句点也可能是小数点。裸数字式标签仅接受印刷分隔、同号和明确题干开头同时出现。
+_MAIN_LABEL = re.compile(
+    r"^(?:第[ \t　]*(?P<explicit>[0-9]+)[ \t　]*题[：:][ \t　]*"
+    r"|(?P<ordinal>[0-9]+)(?:[.．][ \t　]+|、[ \t　]*)(?=如图[所，,:：]|观察(?:下|图)|选择(?:正确|合适)|计算[：:]|求出|请(?:求|填|写|选)))"
+)
+
+
+def display_version(row):
+    doc = json.loads(row["document"])
+    return display_editor(row["editor"], doc), doc
+
+
+def display_editor(serialized, doc=None):
+    """只投影本次读取的模型版本；不写回 editor，也不重建带空位 ID 的 document。"""
+    editor = json.loads(serialized)
+    blocks = editor["blocks"]
+    if (
+        editor.get("source") != "ark"
+        or not blocks
+        or blocks[0]["kind"] != "text"
+        or blocks[0].get("uncertain")
+    ):
+        return editor
+    text = blocks[0]["text"]
+    marker = _MAIN_LABEL.match(text)
+    if (
+        not marker
+        or (marker["explicit"] or marker["ordinal"]) != editor["number"]
+        or not text[marker.end() :].strip()
+    ):
+        return editor
+    if doc is not None:
+        first = next(iter(doc["blocks"]), None)
+        nodes = first["nodes"] if first and first["kind"] == "paragraph" else []
+        if not (
+            nodes
+            and nodes[0]["kind"] == "text"
+            and nodes[0]["value"].startswith(marker[0])
+            and text.startswith(nodes[0]["value"])
+        ):
+            return editor
+        nodes[0]["value"] = nodes[0]["value"][marker.end() :]
+    blocks[0]["text"] = text[marker.end() :]
+    return editor
+
+
 def review_row(r):
-    e = json.loads(r["editor"])
+    e, doc = display_version(r)
     return dict(
         **e,
         id=r["question_id"],
@@ -167,6 +213,6 @@ def review_row(r):
         version=r["revision"],
         confirmed=bool(r["confirmed"]),
         position=r["position"],
-        document=json.loads(r["document"]),
+        document=doc,
         needsReview=not r["confirmed"] and needs_review(e),
     )

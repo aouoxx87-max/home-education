@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from .papers import Owner
-from .papers.bank import LATEST, equal, pack
+from .papers.bank import LATEST, display_version, equal, pack
 from .papers.documents import needs_review
 from .papers.storage import database, owned
 
@@ -75,8 +75,7 @@ def current(db, owner, qid, version=None):
 
 
 def public(r):
-    e = json.loads(r["editor"])
-    doc = json.loads(r["document"])
+    e, doc = display_version(r)
     trusted = bool(r["confirmed"])
     return {
         "id": r["question_id"],

@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "questions": [
+    {
+      "id": "q1",
+      "number": "7",
+      "category": "应用题",
+      "bbox": [
+        44,
+        40,
+        594,
+        290
+      ],
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "7. 如图，长方形的周长是多少厘米？"
+        },
+        {
+          "kind": "figure",
+          "ref": "f1"
+        }
+      ],
+      "figures": [
+        {
+          "id": "f1",
+          "owner": "q1",
+          "bbox": [
+            150,
+            120,
+            568,
+            289
+          ]
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "id": "q2",
+      "number": "8",
+      "category": "选择题",
+      "bbox": [
+        44,
+        375,
+        506,
+        621
+      ],
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "8. 选择正确的结果："
+        },
+        {
+          "kind": "formula",
+          "text": "\\frac{3}{4} + 0.25 = （[blank:b1]）"
+        },
+        {
+          "kind": "option",
+          "text": "A. 0.5"
+        },
+        {
+          "kind": "option",
+          "text": "B. 1"
+        },
+        {
+          "kind": "option",
+          "text": "C. 1.5"
+        }
+      ],
+      "figures": [],
+      "warnings": []
+    },
+    {
+      "id": "q3",
+      "number": "9",
+      "category": "计算题",
+      "bbox": [
+        44,
+        757,
+        575,
+        802
+      ],
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "9. 计算：$36 \\div 6 + 2 =$ [blank:b2]。"
+        }
+      ],
+      "figures": [],
+      "warnings": []
+    }
+  ],
+  "warnings": []
+}
