@@ -47,6 +47,7 @@ class Revision(Question):
     geometry: Geometry | None = None
     version: int = Field(ge=0)
     confirm: bool
+    reviewed: bool = False
 
     @model_validator(mode="after")
     def check_content(self) -> Self:
@@ -55,6 +56,16 @@ class Revision(Question):
             or sum(isinstance(b, Figure) for b in self.blocks) > 30
         ):
             raise ValueError("内容过多")
+        l, t, r, b = self.box
+        if any(
+            isinstance(part, Figure)
+            and not (
+                l <= part.box[0] < part.box[2] <= r
+                and t <= part.box[1] < part.box[3] <= b
+            )
+            for part in self.blocks
+        ):
+            raise ValueError("配图不得超出本题题框")
         if self.confirm and (
             not self.blocks
             or not self.number.strip()

@@ -4,6 +4,7 @@ import io
 import json
 import math
 import re
+from decimal import Decimal
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -56,7 +57,7 @@ def save_asset(db, page, qid, role, crop):
     if existing:
         return existing[0]
     bounds = tuple(
-        (math.floor if i < 2 else math.ceil)(v * n)
+        (math.floor if i < 2 else math.ceil)(Decimal(str(v)) * n)
         for i, (v, n) in enumerate(zip(crop, page.size * 2))
     )
     image = page.crop(bounds)
@@ -83,6 +84,8 @@ def snapshot(db, folder, qid, revision, confirmed, editor, *, migrating=False):
             }
     elif folder and not migrating:
         raise HTTPException(409, "原页不可用，未保存裁剪")
+    for i, asset_id in figures.items():
+        editor["blocks"][i].update(file="", assetId=asset_id)
     doc, blanks = document(editor["blocks"], figures)
     answers = editor.get("answers", {})
     if answers and (

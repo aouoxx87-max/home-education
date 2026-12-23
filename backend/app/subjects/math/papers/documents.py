@@ -79,7 +79,8 @@ def document(blocks, figures):
 def needs_review(q):
     text = "".join(b.get("text", "") for b in q["blocks"])
     return (
-        not text.strip()
+        bool(q.get("warnings"))
+        or not text.strip()
         or any(b.get("uncertain") for b in q["blocks"])
         or (
             any(word in text for word in ("如图", "下图", "图中"))

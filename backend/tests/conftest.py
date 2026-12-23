@@ -10,7 +10,7 @@ from app.subjects.math.papers import bank, storage
 
 @pytest.fixture(autouse=True)
 def isolated_papers(tmp_path, monkeypatch):
-    monkeypatch.setenv("XINGYA_PAPER_DIR", str(tmp_path))
+    monkeypatch.setenv("XINGYA_VISION_DIR", str(tmp_path))
 
 
 BASE = "/api/subjects/math"
