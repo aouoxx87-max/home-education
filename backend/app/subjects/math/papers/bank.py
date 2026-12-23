@@ -48,42 +48,54 @@ def pack(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def save_asset(db, page, qid, role, crop):
-    key = pack(crop)
+def encode_assets(page, editor):
+    # 每次只在内存保留一道题的裁片；压缩发生在写事务之前。
+    regions = [(-1, "question", editor["box"])] + [
+        (i, "figure", b["box"])
+        for i, b in enumerate(editor["blocks"])
+        if b["kind"] == "figure"
+    ]
+    encoded = []
+    for index, role, crop in regions:
+        bounds = tuple(
+            (math.floor if i < 2 else math.ceil)(Decimal(str(v)) * n)
+            for i, (v, n) in enumerate(zip(crop, page.size * 2))
+        )
+        im = page.crop(bounds)
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        encoded.append((index, role, pack(crop), im.size, buf.getvalue()))
+    return encoded
+
+
+def save_asset(db, qid, role, key, size, data):
     existing = db.execute(
         "SELECT id FROM question_assets WHERE question_id=? AND role=? AND crop=?",
         (qid, role, key),
     ).fetchone()
     if existing:
         return existing[0]
-    bounds = tuple(
-        (math.floor if i < 2 else math.ceil)(Decimal(str(v)) * n)
-        for i, (v, n) in enumerate(zip(crop, page.size * 2))
-    )
-    image = page.crop(bounds)
-    data = io.BytesIO()
-    image.save(data, "PNG")
     aid = uuid4().hex
     db.execute(
         "INSERT INTO question_assets VALUES(?,?,?,?,?,?,?,?)",
-        (aid, qid, role, "image/png", *image.size, key, data.getvalue()),
+        (aid, qid, role, "image/png", *size, key, data),
     )
     return aid
 
 
-def snapshot(db, folder, qid, revision, confirmed, editor, *, migrating=False):
-    figures = {}
-    shot = None
-    if folder and (folder / "page.png").is_file():
+def snapshot(db, folder, qid, revision, confirmed, editor, *, encoded=None):
+    figures, shot = {}, None
+    if encoded is None and folder:
+        if not (folder / "page.png").is_file():
+            raise HTTPException(409, "原页不可用，未保存裁剪")
         with Image.open(folder / "page.png") as page:
-            shot = save_asset(db, page, qid, "question", editor["box"])
-            figures = {
-                i: save_asset(db, page, qid, "figure", b["box"])
-                for i, b in enumerate(editor["blocks"])
-                if b["kind"] == "figure"
-            }
-    elif folder and not migrating:
-        raise HTTPException(409, "原页不可用，未保存裁剪")
+            encoded = encode_assets(page, editor)
+    for index, role, key, size, data in encoded or ():
+        aid = save_asset(db, qid, role, key, size, data)
+        if role == "figure":
+            figures[index] = aid
+        else:
+            shot = aid
     for i, asset_id in figures.items():
         editor["blocks"][i].update(file="", assetId=asset_id)
     doc, blanks = document(editor["blocks"], figures)
@@ -132,42 +144,14 @@ def new_source(
     editor,
     revision=0,
     confirmed=False,
-    migrating=False,
+    encoded=None,
 ):
     qid = uuid4().hex
     db.execute(
         "INSERT INTO bank_questions(id,library,paper,position) VALUES(?,?,?,?)",
         (qid, owner, paper, position),
     )
-    snapshot(db, root / paper, qid, revision, confirmed, editor, migrating=migrating)
-
-
-def migrate(db, root):
-    db.executescript(SCHEMA)
-    db.execute("BEGIN IMMEDIATE")
-    if "mode" not in [r["name"] for r in db.execute("PRAGMA table_info(papers)")]:
-        db.execute("ALTER TABLE papers ADD COLUMN mode TEXT NOT NULL DEFAULT 'page'")
-    if db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='questions'"
-    ).fetchone():
-        for r in db.execute(
-            "SELECT q.*,p.owner FROM questions q JOIN papers p ON p.id=q.paper"
-        ):
-            new_source(
-                db,
-                root,
-                r["owner"],
-                r["paper"],
-                r["position"],
-                json.loads(r["content"]),
-                r["version"],
-                r["confirmed"],
-                True,
-            )
-        db.execute("DROP TABLE questions")
-    db.execute(
-        "UPDATE generation_batches SET status='failed',error='interrupted' WHERE status='running'"
-    )
+    snapshot(db, root / paper, qid, revision, confirmed, editor, encoded=encoded)
 
 
 LATEST = """FROM bank_questions q JOIN question_versions v ON v.question_id=q.id

@@ -89,7 +89,7 @@ def detail(owner, paper_id):
         }
 
 
-def save_candidates(owner, paper_id, attempt, questions, warnings):
+def save_candidates(owner, paper_id, attempt, questions, warnings, page):
     with database() as db:
         prior = [
             {
@@ -110,9 +110,10 @@ def save_candidates(owner, paper_id, attempt, questions, warnings):
     for i, e in enumerate(questions):
         e["attempt"] = attempt
         try:
+            encoded = bank.encode_assets(page, e)
             with database() as db:
                 if not prior:
-                    bank.new_source(db, root(), owner, paper_id, i, e)
+                    bank.new_source(db, root(), owner, paper_id, i, e, encoded=encoded)
                 else:
                     matches = [
                         p for p in prior if vision.overlap(p["box"], e["box"]) >= 0.8
@@ -128,7 +129,13 @@ def save_candidates(owner, paper_id, attempt, questions, warnings):
                         == 1
                     ):
                         bank.snapshot(
-                            db, folder, match["id"], match["version"] + 1, False, e
+                            db,
+                            folder,
+                            match["id"],
+                            match["version"] + 1,
+                            False,
+                            e,
+                            encoded=encoded,
                         )
                     else:
                         db.execute(
@@ -160,7 +167,7 @@ def process(paper_id):
             ).fetchone()
         with Image.open(root() / paper_id / "page.png") as page:
             questions, warnings = vision.transcribe(page, mode)
-        save_candidates(owner, paper_id, attempt, questions, warnings)
+            save_candidates(owner, paper_id, attempt, questions, warnings, page)
     except vision.Fault as e:
         stage, code, error, wait = "failed", e.code, e.message, e.wait
     except Exception:  # noqa: BLE001 — 后台任务须结算状态，但不可记录可能含卷面的异常详情。

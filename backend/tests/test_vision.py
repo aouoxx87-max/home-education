@@ -71,3 +71,23 @@ def test_ownership_duplicates_and_modes():
     with pytest.raises(vision.Fault):
         vision.parse("{", "page")
     assert vision.cooldown("2") == 2
+
+
+def test_each_png_is_exact_oriented_source_pixels():
+    from app.subjects.math.papers.bank import encode_assets
+
+    im = Image.new("RGB", (401, 303))
+    im.putdata(
+        [
+            (x % 255, y % 255, (x + y) % 255)
+            for y in range(im.height)
+            for x in range(im.width)
+        ]
+    )
+    e = parse(candidate())[0][0]
+    png = encode_assets(im, e)[1][-1]
+    with Image.open(io.BytesIO(png)) as crop:
+        assert (
+            crop.size == (229, 116)
+            and crop.tobytes() == im.crop((12, 36, 241, 152)).tobytes()
+        )
