@@ -4,8 +4,10 @@ import json
 import re
 import sqlite3
 from io import BytesIO
+from pathlib import Path
 from secrets import token_hex
 from struct import error as StructError
+from tempfile import TemporaryDirectory
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -104,13 +106,32 @@ def read_image(file):
 def store(path, file):
     data = read_image(file)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        path.stat()
+    except FileNotFoundError:
+        # Publish only a committed and closed database. A hard link is atomic
+        # and cannot replace a competing first writer's file. Clean up only our
+        # own staging directory, never the public library or its journal.
+        with TemporaryDirectory(prefix=".creating-", dir=path.parent) as staging:
+            candidate = Path(staging) / "initial.sqlite3"
+            receipt = insert_original(candidate, data, initialize=True)
+            try:
+                path.hardlink_to(candidate)
+                return receipt
+            except FileExistsError:
+                pass
+    return insert_original(path, data)
+
+
+def insert_original(path, data, *, initialize=False):
     with database_at(path) as db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("""CREATE TABLE IF NOT EXISTS t_original_question(
-            question_id INTEGER PRIMARY KEY AUTOINCREMENT, image BLOB NOT NULL,
-            create_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
-        db.execute("""CREATE INDEX IF NOT EXISTS original_recent
-            ON t_original_question(create_time DESC, question_id DESC)""")
+        if initialize:
+            db.execute("""CREATE TABLE t_original_question(
+                question_id INTEGER PRIMARY KEY AUTOINCREMENT, image BLOB NOT NULL,
+                create_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+            db.execute("""CREATE INDEX original_recent
+                ON t_original_question(create_time DESC, question_id DESC)""")
         key = db.execute(
             "INSERT INTO t_original_question(image) VALUES (?)", (data,)
         ).lastrowid

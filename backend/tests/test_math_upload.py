@@ -239,6 +239,83 @@ def test_storage_failure_is_not_an_empty_library(tmp_path):
         assert str(tmp_path) not in save(c, pic(), 500).text
 
 
+def test_first_commit_failure_does_not_publish(tmp_path, monkeypatch):
+    with TestClient(app) as c:
+        owner = login(c)
+
+        @contextmanager
+        def fail_before_commit(path, **kwargs):
+            with storage.database_at(path, **kwargs) as db:
+                yield db
+                raise sqlite3.OperationalError("simulated transaction failure")
+
+        with monkeypatch.context() as m:
+            m.setattr(upload, "database_at", fail_before_commit)
+            save(c, pic(), 500)
+        assert recent(c) == ([], [])
+        assert save(c, pic()).json()["question_id"] == 1
+        assert list((tmp_path / "originals").iterdir()) == [upload.path_for(owner)]
+
+
+def test_damaged_existing_library_is_preserved():
+    with TestClient(app) as c:
+        owner = login(c)
+        path = upload.path_for(owner)
+        path.parent.mkdir()
+        with storage.database_at(path) as db:
+            db.execute("CREATE TABLE unrelated(value TEXT)")
+        before = path.read_bytes()
+        checked(c.get(QUERY), 500)
+        save(c, pic(), 500)
+        assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("rollback", [True, False])
+def test_concurrent_initialization(monkeypatch, rollback):
+    from threading import Event, Thread, current_thread
+
+    with TestClient(app) as c:
+        path = upload.path_for(login(c))
+        paused, resume = Event(), Event()
+        result = []
+        slow, fast = pic(color="green"), pic(color="blue")
+
+        @contextmanager
+        def hold_before_commit(path, **kwargs):
+            with storage.database_at(path, **kwargs) as db:
+                yield db
+                if (
+                    current_thread().name == "paused-initializer"
+                    and not paused.is_set()
+                ):
+                    paused.set()
+                    assert resume.wait(10)
+                    if rollback:
+                        raise sqlite3.OperationalError("simulated transaction failure")
+
+        def writer():
+            try:
+                result.append(upload.store(path, BytesIO(slow))["question_id"])
+            except sqlite3.OperationalError:
+                result.append("rollback")
+
+        monkeypatch.setattr(upload, "database_at", hold_before_commit)
+        thread = Thread(target=writer, name="paused-initializer")
+        thread.start()
+        try:
+            assert paused.wait(5)
+            assert recent(c) == ([], [])
+            assert save(c, fast).json()["question_id"] == 1
+            assert recent(c)[1] == [fast]
+        finally:
+            resume.set()
+            thread.join(5)
+        assert not thread.is_alive()
+        assert result == (["rollback"] if rollback else [2])
+        assert recent(c)[1] == ([fast] if rollback else [slow, fast])
+        assert list(path.parent.iterdir()) == [path]
+
+
 def test_storage_failure_rolls_back(tmp_path, monkeypatch):
     with TestClient(app) as c:
         login(c)
