@@ -17,6 +17,7 @@ from PIL import Image
 
 from app.main import app
 from app.session import service
+from app.session.router import LIBRARY_COOKIE, SESSION_COOKIE
 from app.subjects.math import papers, upload
 from app.subjects.math.papers import storage, vision
 
@@ -90,12 +91,31 @@ def recent(c):
             == part.get_param("name", header="content-disposition")
         )
         assert item["create_time"].endswith("Z") and "T" in item["create_time"]
-        assert part.get_filename()
         blobs.append(part.get_payload(decode=True))
+        ext = "png" if blobs[-1].startswith(upload.PNG) else "jpg"
+        assert part.get_filename() == f"{item['image']}.{ext}"
         assert part.get_content_type() == (
             "image/png" if blobs[-1].startswith(upload.PNG) else "image/jpeg"
         )
     return items, blobs
+
+
+def test_original_upload_openapi_contract():
+    paths = app.openapi()["paths"]
+    assert {p for p in paths if p.startswith(URL)} == {URL, QUERY}
+    for path, method, operation_id, status in [
+        (URL, "post", "save_upload_math_upload_post", "201"),
+        (QUERY, "get", "query_recent_math_upload_query_get", "200"),
+    ]:
+        assert set(paths[path]) == {method}
+        op = paths[path][method]
+        assert op["operationId"] == operation_id
+        assert [(p["in"], p["name"]) for p in op["parameters"]] == [
+            ("cookie", SESSION_COOKIE),
+            ("cookie", LIBRARY_COOKIE),
+        ]
+        assert set(op["responses"]) == {status, "422"}
+        assert "requestBody" not in op
 
 
 def denied(c):
