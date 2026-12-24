@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CloudUpload, Trash2 } from 'lucide-react'
+import { buf as crc32 } from 'crc-32'
 import { queryOriginals, saveOriginal, type Original } from '../../../api/math'
 import { Dialog } from '../../../components/dialog'
 
@@ -35,12 +36,20 @@ async function validate(file: File) {
     const view = new DataView(bytes.buffer)
     if (bytes.length < 33) throw damaged()
     if (view.getUint32(16) * view.getUint32(20) > 24_000_000) throw new Error('图片不能超过 2400 万像素。')
-    let ended = false
+    let ended = false, animation = false, hasFrameControl = false
     for (let pos = 8; pos + 12 <= bytes.length;) {
       const size = view.getUint32(pos), end = pos + size + 12
       if (end > bytes.length) throw damaged()
       const tag = String.fromCharCode(...bytes.subarray(pos + 4, pos + 8))
-      if (tag === 'acTL' && size === 8 && view.getUint32(pos + 8) > 1) throw new Error('仅支持单帧图片。')
+      if ((crc32(bytes.subarray(pos + 4, end - 4)) >>> 0) !== view.getUint32(end - 4)) throw damaged()
+      if (tag === 'acTL') {
+        if (size !== 8 || !view.getUint32(pos + 8)) throw damaged()
+        if (view.getUint32(pos + 8) > 1) throw new Error('仅支持单帧图片。')
+        animation = true
+      }
+      if (tag === 'fcTL') hasFrameControl = true
+      // IDAT before fcTL is a separate default picture, not the single animation frame.
+      if (tag === 'IDAT' && animation && !hasFrameControl) throw new Error('仅支持单帧图片。')
       if (tag === 'IEND') { ended = size === 0 && view.getUint32(pos + 8) === 0xae426082; break }
       pos = end
     }

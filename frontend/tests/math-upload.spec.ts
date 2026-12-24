@@ -176,6 +176,18 @@ test('保存后忽略迟到的旧查询；仍在弹层中的图延后释放', as
 
 const sample = (kind: string) => execFileSync(resolve('../backend/.venv/bin/python'), ['-I',resolve('../backend/tests/original_samples.py'),kind])
 
+for (const kind of ['apng-default', 'text-crc']) test(`PNG 完整性 ${kind} 不影响待传图`, async ({page}) => {
+  await login(page); const input = page.getByLabel('错题截图'); let posts = 0
+  page.on('request',r=>{if(r.method()==='POST') posts++})
+  await input.setInputFiles(await png(page)); await expect(pending(page)).toBeVisible()
+  const src = await pending(page).getAttribute('src')
+  await input.setInputFiles({name:kind+'.png',mimeType:'image/png',buffer:sample(kind)})
+  await expect(page.getByRole('alert')).toContainText(kind === 'apng-default' ? '单帧' : '损坏')
+  await expect(pending(page)).toHaveAttribute('src',src!); expect(posts).toBe(0)
+  await save(page).click(); await expect(cards(page)).toHaveCount(1); expect(posts).toBe(1)
+  expect(await cards(page).locator('img').evaluate(async (im:HTMLImageElement)=>{await im.decode();return im.naturalWidth})).toBe(40)
+})
+
 test('残缺扫描 JPEG 不替换，完整渐进、重启标记、CMYK 及 EXIF 可保存', async ({page}) => {
   await login(page); const input = page.getByLabel('错题截图')
   await input.setInputFiles(await png(page)); await expect(pending(page)).toBeVisible()

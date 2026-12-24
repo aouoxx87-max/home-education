@@ -171,6 +171,19 @@ def test_isolation_bytes_order_retention_and_restart(tmp_path):
             assert db.execute("SELECT count(*) FROM bank_questions").fetchone()[0] == 0
 
 
+@pytest.mark.parametrize("kind", ["apng-default", "text-crc"])
+def test_png_integrity(kind):
+    from original_samples import sample
+
+    with TestClient(app) as c:
+        login(c)
+        save(c, sample(kind), 422)
+        assert recent(c) == ([], [])
+        good = pic(color=(10, 20, 30, 0))
+        assert save(c, good).json()["question_id"] == 1
+        assert recent(c)[1] == [good]
+
+
 def test_jpeg_scan_integrity(tmp_path):
     from original_samples import sample
 
