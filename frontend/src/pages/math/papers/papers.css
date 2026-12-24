@@ -58,9 +58,15 @@
 .attachment h3, .recent strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .attachment .outlined { color: var(--ink); border-color: #d8e7f8; font-size: .9em; }
 .attachment p, .recent small { display: block; margin-top: .35em; font-size: .88em; font-weight: 400; }
-.recent button + button { border-top: 1px solid var(--line); padding-top: 14px; }
-.recent strong { color: var(--ink); }
-.recent button > svg:first-child { width: 2.8em; height: 2.8em; padding: .62em; color: #3fa0ff; background: #e8f6ff; border-radius: 50%; }
+.original-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.original-grid article { display: grid; gap: 6px; min-width: 0; }
+.original-grid button { display: block; width: 100%; background: #eff6ff; border-radius: 12px; padding: 8px; }
+.original-grid img { display: block; width: 100%; height: 160px; object-fit: contain; }
+.original-grid time { color: var(--muted); font-size: .9em; }
+.original-full { display: block; max-width: 100%; max-height: 72svh; object-fit: contain; margin: auto; }
+.math-v1 .upload .dropzone.over { background: #daeeff; }
+.upload .primary:disabled { opacity: .55; }
+@media (max-width: 640px) { .original-grid { grid-template-columns: minmax(0, 1fr); } }
 .sheet.summary { padding: .7em 1.1em; }
 .summary .bar > div:first-child { flex: 1; min-width: 0; }
 .summary p { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }

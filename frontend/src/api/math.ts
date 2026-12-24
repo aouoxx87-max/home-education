@@ -36,6 +36,11 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
       ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
       : {}),
   })
+  await checkResponse(response)
+  return response.json()
+}
+
+async function checkResponse(response: Response) {
   if (response.status === 401) window.dispatchEvent(new Event('math-session-expired'))
   if (!response.ok) {
     const data = await response.json().catch(() => ({}))
@@ -47,8 +52,42 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
           : '请求未成功，请检查内容后重试',
     )
   }
-  return response.json()
 }
+
+export type Original = { question_id: number; create_time: string; file: File }
+const originals = '/math/upload'
+
+export async function saveOriginal(file: File, signal: AbortSignal) {
+  const body = new FormData()
+  body.append('image', file)
+  let response: Response
+  try {
+    response = await fetch(originals, { method: 'POST', body,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]) })
+  } catch {
+    throw new Error('未收到保存结果，请先刷新最近上传核对，避免重复上传。')
+  }
+  await checkResponse(response)
+}
+
+export async function queryOriginals(signal: AbortSignal): Promise<Original[]> {
+  const response = await fetch(originals + '/query', {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]), cache: 'no-store',
+  })
+  await checkResponse(response)
+  const form = await response.formData()
+  const manifest = form.get('items')
+  if (typeof manifest !== 'string') throw new Error('缺少截图清单')
+  const items = JSON.parse(manifest)
+  if (!Array.isArray(items) || items.length > 3) throw new Error('截图清单无效')
+  return items.map(({question_id, create_time, image}) => {
+    const file = form.get(image)
+    if (!Number.isSafeInteger(question_id) || image !== `image_${question_id}` ||
+        !Number.isFinite(Date.parse(create_time)) || !(file instanceof File)) throw new Error('截图记录不完整')
+    return {question_id, create_time, file}
+  })
+}
+
 export const brief = (doc: QuestionDocument) =>
   doc.blocks
     .flatMap((b) => (b.kind === 'image' ? [] : b.nodes.map((n) => (n.kind === 'blank' ? '（　）' : n.value))))

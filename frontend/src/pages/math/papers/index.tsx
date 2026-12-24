@@ -101,12 +101,7 @@ export function Papers({
         </small>
       </div>
       {!id ? (
-        <Upload
-          onExpired={onExpired}
-          open={(p) => {
-            location.hash = 'math/paper/' + p.id
-          }}
-        />
+        <Upload />
       ) : !paper ? (
         <p>
           {err || '正在打开试卷…'} {err && <button onClick={retry}>重试</button>}
