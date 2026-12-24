@@ -10,10 +10,13 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread, current_thread
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from starlette.datastructures import FormData
+from starlette.formparsers import MultiPartException
 
 from app.main import app
 from app.session import service
@@ -253,6 +256,40 @@ def test_form_format_and_limits(tmp_path):
         assert not (tmp_path / "originals").exists()
         save(c, exact)
         assert recent(c)[1] == [exact]
+
+
+def test_upload_closes_only_parsed_forms(monkeypatch):
+    closed = []
+    close = FormData.close
+
+    async def record_close(form):
+        await close(form)
+        closed.append(list(form))
+
+    monkeypatch.setattr(FormData, "close", record_close)
+    with TestClient(app) as c:
+        login(c)
+        error = {"detail": "仅可提交一个 image 文件字段"}
+        headers = {"Content-Type": "multipart/form-data"}
+        assert checked(c.post(URL, headers=headers), 422).json() == error
+        assert closed == []
+
+        headers = {"Content-Type": "multipart/form-data; boundary=empty"}
+        empty = c.post(URL, headers=headers, content=b"--empty--\r\n")
+        assert checked(empty, 422).json() == error
+        wrong = c.post(URL, files={"wrong": ("x.png", pic())})
+        assert checked(wrong, 422).json() == error
+        assert closed == [[], ["wrong"]]
+
+        assert save(c, pic()).json()["question_id"] == 1
+        assert closed == [[], ["wrong"], ["image"]]
+        failure = Mock(side_effect=[OSError(), MultiPartException("store")])
+        monkeypatch.setattr(upload_service, "store", failure)
+        assert save(c, pic(), 500).json() == {"detail": "截图存储暂不可用，请稍后重试"}
+        assert len(closed) == 4
+        with pytest.raises(MultiPartException, match="store"):
+            save(c, pic())
+        assert len(closed) == 5
 
 
 def test_storage_failure_is_not_an_empty_library(tmp_path):

@@ -108,19 +108,21 @@ async def save_upload(
                 raise UploadError(413, "图片或表单过大（图片上限 16 MiB）")
             yield chunk
 
+    form = None
     try:
         form = await MultiPartParser(
             headers, limited_stream(), max_files=1, max_fields=0
         ).parse()
     except MultiPartException:
         raise UploadError(422, "仅可提交一个 image 文件字段") from None
-    try:
+    else:
         file = form.get("image")
         if not isinstance(file, UploadFile):
             raise UploadError(422, "仅可提交一个 image 文件字段")
         return await run_in_threadpool(store, path, file.file)
     finally:
-        await form.close()
+        if form is not None:
+            await form.close()
 
 
 def query_recent(owner: str) -> tuple[str, Iterator[bytes]]:
