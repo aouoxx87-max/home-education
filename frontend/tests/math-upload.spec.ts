@@ -1,4 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import type { AddressInfo } from 'node:net'
+import { isolatedServer } from './isolated-server'
 
 const query = '**/math/upload/query', post = '**/math/upload'
 const cards = (page: Page) => page.locator('.original-grid article')
@@ -162,4 +168,103 @@ test('保存后忽略迟到的旧查询；仍在弹层中的图延后释放', as
   expect(await urlCount(page)).toBe(1)
   expect(await page.getByRole('dialog').locator('img').evaluate(async (img: HTMLImageElement) => {await img.decode(); return img.naturalWidth})).toBe(40)
   await page.getByRole('button',{name:'关闭'}).click(); expect(await urlCount(page)).toBe(0)
+})
+
+test('实际重启后须重新登录，同库 Cookie 保留原图', async ({page}) => {
+  const server = await isolatedServer(false)
+  try {
+    await login(page, server.url + '/')
+    const file = await png(page)
+    await page.getByLabel('错题截图').setInputFiles(file); await save(page).click()
+    await expect(cards(page)).toHaveCount(1)
+    await server.restart()
+    await page.getByRole('button',{name:'刷新最近上传'}).click()
+    await expect(page.getByText('登录已过期，请重新登录')).toBeVisible()
+    await page.getByRole('button',{name:'一键体验'}).click(); await expect(cards(page)).toHaveCount(1)
+    const bytes = await cards(page).locator('img').evaluate(async (im: HTMLImageElement) =>
+      Array.from(new Uint8Array(await (await fetch(im.src)).arrayBuffer())))
+    expect(Buffer.from(bytes)).toEqual(file.buffer)
+  } finally { await server.stop(); rmSync(server.dir, {recursive:true,force:true}) }
+})
+
+test('Vite 同源代理会话、截图保存与 multipart 回看', async ({page, baseURL}) => {
+  const {createServer} = await import('vite')
+  const previous = process.env.BACKEND_PORT
+  process.env.BACKEND_PORT = new URL(baseURL!).port
+  const vite = await createServer({server:{host:'127.0.0.1', port:0},logLevel:'error'})
+  try {
+    await vite.listen()
+    const url = `http://127.0.0.1:${(vite.httpServer!.address() as AddressInfo).port}/`
+    await login(page, url); await expect(page.getByText('暂无上传记录')).toBeVisible()
+    const file = await png(page)
+    await page.getByLabel('错题截图').setInputFiles(file)
+    const response = page.waitForResponse(url + 'math/upload')
+    await save(page).click(); expect((await response).status()).toBe(201)
+    await expect(cards(page)).toHaveCount(1)
+    const bytes = await cards(page).locator('img').evaluate(async (img: HTMLImageElement) =>
+      Array.from(new Uint8Array(await (await fetch(img.src)).arrayBuffer())))
+    expect(Buffer.from(bytes)).toEqual(file.buffer)
+  } finally {
+    await vite.close()
+    if (previous === undefined) delete process.env.BACKEND_PORT; else process.env.BACKEND_PORT = previous
+  }
+})
+
+test('近 3×16 MiB 真图在窄屏完整解码、复用及释放，输出本次采样', async ({page, browser, browserName}, info) => {
+  test.skip(browserName !== 'chromium', 'CDP 采样仅适用于 Chromium')
+  test.setTimeout(120_000)
+  const dir = mkdtempSync(join(tmpdir(),'xingya-large-synthetic-'))
+  const debug = await page.context().newCDPSession(page)
+  const system = await browser.newBrowserCDPSession()
+  async function memory() {
+    const heap = await debug.send('Runtime.getHeapUsage')
+    const renderers = (await system.send('SystemInfo.getProcessInfo')).processInfo.filter(p => p.type === 'renderer')
+    const rssKiB = process.platform === 'darwin' && renderers.length
+      ? execFileSync('ps',['-o','rss=', '-p',renderers.map(p => p.id).join(',')], {encoding:'utf8'}).trim().split(/\s+/).reduce((s,n) => s + Number(n), 0) : null
+    return {jsHeapBytes:heap.usedSize, rendererRssKiB:rssKiB}
+  }
+  try {
+    execFileSync(resolve('../backend/.venv/bin/python'), ['-I','-c', [
+      'import pathlib, sys', 'from PIL import Image, ImageDraw', 'for i in range(1,4):',
+      ' im=Image.new("RGB",(2400,2320),"white")', ' d=ImageDraw.Draw(im)',
+      ' for row in range(5): d.text((100,160+row*430),f"{i}.{row+1}   {i*5} + {row*7} = ?",font_size=112,fill="navy")',
+      ' im.save(pathlib.Path(sys.argv[1])/f"{i}.png", compress_level=0)',
+    ].join('\n'),dir])
+    await watchUrls(page); await page.setViewportSize({width:390,height:844}); await login(page)
+    await expect(page.getByText('暂无上传记录')).toBeVisible()
+    const baseline = await memory()
+    for (let i=1;i<=3;i++) {
+      await page.getByLabel('错题截图').setInputFiles(join(dir,`${i}.png`)); await save(page).click()
+      await expect(cards(page)).toHaveCount(i)
+    }
+    await debug.send('Emulation.setCPUThrottlingRate', {rate:4})
+    await page.reload({waitUntil:'domcontentloaded'})
+    await expect(cards(page)).toHaveCount(3)
+    const metrics = await page.evaluate(async () => {
+      const imgs = Array.from(document.querySelectorAll<HTMLImageElement>('.original-grid img'))
+      await Promise.all(imgs.map(im => im.decode()))
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const timing = performance.getEntriesByType('resource').find(e => e.name.endsWith('/upload/query')) as PerformanceResourceTiming
+      return {sinceNavigationMs:Math.round(performance.now()), queryMs:Math.round(timing.duration),
+        queryBodyBytes:timing.encodedBodySize, blobSizes:Object.values(window.uploadUrls),
+        widths:imgs.map(im=>im.naturalWidth),fits:imgs.map(im=>getComputedStyle(im).objectFit),
+        columns:getComputedStyle(document.querySelector('.original-grid')!).gridTemplateColumns.split(' ').length,
+        layoutWidth:document.documentElement.scrollWidth}
+    })
+    expect(metrics.widths).toEqual([2400,2400,2400]); expect(metrics.fits).toEqual(['contain','contain','contain'])
+    expect(metrics.columns).toBe(1); expect(metrics.layoutWidth).toBe(390)
+    for (const n of metrics.blobSizes) {expect(n).toBeGreaterThan(15.9*1024*1024); expect(n).toBeLessThanOrEqual(16*1024*1024)}
+    const loaded = await memory()
+    await cards(page).first().getByRole('button').click()
+    expect(await urlCount(page)).toBe(3); await page.keyboard.press('Escape')
+    await page.screenshot({path:info.outputPath('originals-narrow.png'),fullPage:true})
+    await page.setViewportSize({width:1280,height:900})
+    expect(await page.locator('.original-grid').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(3)
+    await page.screenshot({path:info.outputPath('originals-desktop.png'),fullPage:true})
+    await page.getByRole('link',{name:/返回历史错题/}).click(); await expect.poll(()=>urlCount(page)).toBe(0)
+    await debug.send('HeapProfiler.collectGarbage')
+    console.log('ORIGINALS', JSON.stringify({chrome:browser.version(),cpuThrottle:4,metrics,baseline,loaded,afterExitGC:await memory()}))
+  } finally {
+    await debug.detach(); await system.detach(); rmSync(dir, {recursive:true,force:true})
+  }
 })
