@@ -126,8 +126,8 @@ test('失败、结果不明与已保存后刷新失败分别处理；仅主动�
   await login(page); await expect(page.getByRole('alert')).toHaveText('最近上传加载失败')
   await expect(page.getByText('暂无上传记录')).toHaveCount(0)
   await page.getByLabel('错题截图').setInputFiles(await png(page))
-  await page.route(post, r => r.fulfill({status:500,json:{detail:'存储失败'}}), {times:1})
-  await save(page).click(); await expect(page.getByRole('alert').first()).toHaveText('存储失败')
+  await page.route(post, r => r.fulfill({status:422,json:{detail:'图片不完整'}}), {times:1})
+  await save(page).click(); await expect(page.getByRole('alert').first()).toHaveText('图片不完整')
   await expect(pending(page)).toBeVisible(); await expect(save(page)).toBeEnabled()
   await page.route(post, r => r.abort('timedout'), {times:1}); await save(page).click()
   await expect(page.getByRole('alert').first()).toContainText('先刷新最近上传核对')
@@ -202,18 +202,18 @@ test('390 窄屏真实放大，横图及长图滚动可达末端', async ({page}
   await expect(pending(page)).toHaveAttribute('src',local!); console.log('ZOOM zoom/right/bottom',zoom,right,bottom)
 })
 
-test('写后 504 先核对，未写 HTML 和非法回执不清图不重发', async ({page}) => {
-  await page.addInitScript(() => {
+for (const code of [500, 504]) test(`写后 ${code} 先核对，未写 HTML 和非法回执不清图不重发`, async ({page}) => {
+  await page.addInitScript(code => {
     const original = window.fetch.bind(window)
     let first = true
     window.fetch = async (...args) => {
       const reply = await original(...args)
       if (first && String(args[0]).endsWith('/math/upload') && args[1]?.method === 'POST' && reply.status === 201) {
-        first = false; return new Response('gateway timeout', {status:504})
+        first = false; return Response.json({detail:'截图存储暂不可用，请稍后重试'}, {status:code})
       }
       return reply
     }
-  })
+  }, code)
   await login(page); await expect(page.getByText('暂无上传记录')).toBeVisible()
   let posts = 0, reads = 0
   page.on('request',r => {if (r.method()==='POST') posts++; if(r.url().endsWith('/upload/query')) reads++})

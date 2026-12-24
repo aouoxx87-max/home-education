@@ -1,6 +1,7 @@
 """Original screenshots, independent of paper recognition and the question bank."""
 
 import json
+import logging
 import re
 import sqlite3
 from io import BytesIO
@@ -112,14 +113,24 @@ def store(path, file):
         # Publish only a committed and closed database. A hard link is atomic
         # and cannot replace a competing first writer's file. Clean up only our
         # own staging directory, never the public library or its journal.
-        with TemporaryDirectory(prefix=".creating-", dir=path.parent) as staging:
-            candidate = Path(staging) / "initial.sqlite3"
+        staging = TemporaryDirectory(prefix=".creating-", dir=path.parent)
+        try:
+            candidate = Path(staging.name) / "initial.sqlite3"
             receipt = insert_original(candidate, data, initialize=True)
             try:
                 path.hardlink_to(candidate)
-                return receipt
             except FileExistsError:
-                pass
+                # The candidate's receipt is not ours to return: append once
+                # to the winner and use only the committed canonical receipt.
+                return insert_original(path, data)
+            return receipt
+        finally:
+            try:
+                staging.cleanup()
+            except OSError:
+                # Cleanup is housekeeping: preserve both the business result
+                # and any original commit/publish failure. Do not log paths.
+                logging.getLogger(__name__).warning("截图私有暂存目录清理未完成")
     return insert_original(path, data)
 
 

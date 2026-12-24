@@ -76,7 +76,8 @@ export async function saveOriginal(file: File, signal: AbortSignal) {
   if (response.status === 401) await checkResponse(response)
   const json = response.headers.get('content-type')?.split(';')[0].trim() === 'application/json'
   const receipt = json ? await response.json().catch(() => null) : null
-  if ([413, 415, 422, 500].includes(response.status) && typeof receipt?.detail === 'string' && receipt.detail) {
+  // A 5xx can arrive after a committed write. Its text is not proof of rejection.
+  if ([413, 415, 422].includes(response.status) && typeof receipt?.detail === 'string' && receipt.detail) {
     throw new Error(receipt.detail)
   }
   if (response.status !== 201 || !validRecord(receipt?.question_id, receipt?.create_time)) throw new Error(unknown)

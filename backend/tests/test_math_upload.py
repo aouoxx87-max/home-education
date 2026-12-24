@@ -7,6 +7,9 @@ from contextlib import contextmanager
 from email import policy
 from email.parser import BytesParser
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event, Thread, current_thread
 
 import pytest
 from fastapi.testclient import TestClient
@@ -257,6 +260,144 @@ def test_first_commit_failure_does_not_publish(tmp_path, monkeypatch):
         assert list((tmp_path / "originals").iterdir()) == [upload.path_for(owner)]
 
 
+def intercept_staging_cleanup(monkeypatch, parent, observe):
+    original = TemporaryDirectory._rmtree
+
+    def rmtree(name, *args, **kwargs):
+        staging = Path(name)
+        if staging.parent == parent:
+            observe(staging)
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(TemporaryDirectory, "_rmtree", staticmethod(rmtree))
+
+
+def stored_records(path):
+    with storage.database_at(path, readonly=True) as db:
+        return [
+            ({"question_id": key, "create_time": created.replace(" ", "T") + "Z"}, data)
+            for key, created, data in db.execute(
+                "SELECT question_id,create_time,image FROM t_original_question ORDER BY question_id"
+            )
+        ]
+
+
+def assert_records(c, path, records):
+    assert stored_records(path) == records
+    items, blobs = recent(c)
+    assert [
+        ({"question_id": i["question_id"], "create_time": i["create_time"]}, blob)
+        for i, blob in zip(items, blobs, strict=True)
+    ] == records[::-1]
+
+
+def test_cleanup_error_after_first_publish(monkeypatch):
+    with TestClient(app) as c:
+        path = upload.path_for(login(c))
+        other = path.parent / ".creating-other-test"
+        other.mkdir(parents=True)
+        marker = other / "marker"
+        marker.write_bytes(b"independent staging")
+        attempts = []
+
+        def fail(staging):
+            attempts.append(staging)
+            raise OSError("simulated cleanup failure")
+
+        intercept_staging_cleanup(monkeypatch, path.parent, fail)
+        data = pic()
+        response = c.post(URL, files={"image": ("first.png", data)})
+        assert recent(c)[1] == [data]  # The link and commit already happened.
+        receipt = checked(response, 201).json()
+        assert receipt["question_id"] == 1
+        assert_records(c, path, [(receipt, data)])
+        assert len(attempts) == 1 and attempts[0] != other
+        assert marker.read_bytes() == b"independent staging"
+
+
+def test_publish_failure_with_cleanup_error(monkeypatch):
+    with TestClient(app) as c:
+        path = upload.path_for(login(c))
+
+        def fail_cleanup(staging):
+            raise OSError("simulated cleanup failure")
+
+        def fail_link(self, candidate):
+            assert self == path and candidate.parent.parent == path.parent
+            raise OSError("simulated publish failure")
+
+        with monkeypatch.context() as m:
+            intercept_staging_cleanup(m, path.parent, fail_cleanup)
+            m.setattr(Path, "hardlink_to", fail_link)
+            save(c, pic(), 500)
+            with pytest.raises(OSError, match="simulated publish failure"):
+                upload.store(path, BytesIO(pic()))
+        assert not path.exists()
+        assert recent(c) == ([], [])
+        assert save(c, pic()).json()["question_id"] == 1
+
+
+@pytest.mark.parametrize(
+    "role,append_failure", [("winner", False), ("loser", False), ("loser", True)]
+)
+def test_cleanup_during_publish_race(monkeypatch, role, append_failure):
+    with TestClient(app) as a, TestClient(app) as b:
+        path = upload.path_for(login(a))
+        b.cookies.update(a.cookies)
+        fast, slow = pic(color="blue"), pic(color="green")
+        ready, resume = Event(), Event()
+        roles, observations, results = {}, [], []
+        insert = upload.insert_original
+
+        def insert_with_gate(target, data, *, initialize=False):
+            if append_failure and target == path and data == slow:
+                raise sqlite3.OperationalError("simulated append failure")
+            receipt = insert(target, data, initialize=initialize)
+            if initialize:
+                roles[target.parent] = "loser" if data == slow else "winner"
+                if data == slow:
+                    ready.set()
+                    assert resume.wait(10)
+            return receipt
+
+        def cleanup(staging):
+            if roles[staging] == role:
+                observations.append(
+                    [receipt["question_id"] for receipt, _ in stored_records(path)]
+                )
+                raise OSError("simulated cleanup failure")
+
+        monkeypatch.setattr(upload, "insert_original", insert_with_gate)
+        intercept_staging_cleanup(monkeypatch, path.parent, cleanup)
+        thread = Thread(
+            target=lambda: results.append(
+                b.post(URL, files={"image": ("slow.png", slow)})
+            )
+        )
+        thread.start()
+        try:
+            assert ready.wait(5)
+            winner = a.post(URL, files={"image": ("fast.png", fast)})
+            assert recent(a)[1] == [fast]
+        finally:
+            resume.set()
+            thread.join(10)
+        assert not thread.is_alive() and len(results) == 1
+        first = checked(winner, 201).json()
+        assert first["question_id"] == 1
+        records = [(first, fast)]
+        if append_failure:
+            checked(results[0], 500)
+        else:
+            second = checked(results[0], 201).json()
+            assert second["question_id"] == 2
+            records.append((second, slow))
+        assert_records(a, path, records)
+        assert observations == (
+            [[1]] if role == "winner" or append_failure else [[1, 2]]
+        )
+
+
 def test_damaged_existing_library_is_preserved():
     with TestClient(app) as c:
         owner = login(c)
@@ -272,7 +413,6 @@ def test_damaged_existing_library_is_preserved():
 
 @pytest.mark.parametrize("rollback", [True, False])
 def test_concurrent_initialization(monkeypatch, rollback):
-    from threading import Event, Thread, current_thread
 
     with TestClient(app) as c:
         path = upload.path_for(login(c))
