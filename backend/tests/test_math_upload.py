@@ -18,8 +18,9 @@ from PIL import Image
 from app.main import app
 from app.session import service
 from app.session.router import LIBRARY_COOKIE, SESSION_COOKIE
-from app.subjects.math import papers, upload
+from app.subjects.math import papers
 from app.subjects.math.papers import storage, vision
+from app.subjects.math.upload import upload_dao, upload_service
 
 URL = "/math/upload"
 QUERY = URL + "/query"
@@ -92,10 +93,10 @@ def recent(c):
         )
         assert item["create_time"].endswith("Z") and "T" in item["create_time"]
         blobs.append(part.get_payload(decode=True))
-        ext = "png" if blobs[-1].startswith(upload.PNG) else "jpg"
+        ext = "png" if blobs[-1].startswith(upload_service.PNG) else "jpg"
         assert part.get_filename() == f"{item['image']}.{ext}"
         assert part.get_content_type() == (
-            "image/png" if blobs[-1].startswith(upload.PNG) else "image/jpeg"
+            "image/png" if blobs[-1].startswith(upload_service.PNG) else "image/jpeg"
         )
     return items, blobs
 
@@ -246,7 +247,7 @@ def test_form_format_and_limits(tmp_path):
         out = BytesIO()
         Image.new("1", (6001, 4000)).save(out, "PNG")
         save(c, out.getvalue(), 422)
-        exact = png.ljust(upload.LIMIT, b"\0")
+        exact = png.ljust(upload_service.LIMIT, b"\0")
         save(c, exact + b"\0", 413)
         save(c, exact + bytes(128 * 1024), 413)
         assert not (tmp_path / "originals").exists()
@@ -273,11 +274,13 @@ def test_first_commit_failure_does_not_publish(tmp_path, monkeypatch):
                 raise sqlite3.OperationalError("simulated transaction failure")
 
         with monkeypatch.context() as m:
-            m.setattr(upload, "database_at", fail_before_commit)
+            m.setattr(upload_dao, "database_at", fail_before_commit)
             save(c, pic(), 500)
         assert recent(c) == ([], [])
         assert save(c, pic()).json()["question_id"] == 1
-        assert list((tmp_path / "originals").iterdir()) == [upload.path_for(owner)]
+        assert list((tmp_path / "originals").iterdir()) == [
+            upload_service.path_for(owner)
+        ]
 
 
 def intercept_staging_cleanup(monkeypatch, parent, observe):
@@ -313,7 +316,7 @@ def assert_records(c, path, records):
 
 def test_cleanup_error_after_first_publish(monkeypatch):
     with TestClient(app) as c:
-        path = upload.path_for(login(c))
+        path = upload_service.path_for(login(c))
         other = path.parent / ".creating-other-test"
         other.mkdir(parents=True)
         marker = other / "marker"
@@ -337,7 +340,7 @@ def test_cleanup_error_after_first_publish(monkeypatch):
 
 def test_publish_failure_with_cleanup_error(monkeypatch):
     with TestClient(app) as c:
-        path = upload.path_for(login(c))
+        path = upload_service.path_for(login(c))
 
         def fail_cleanup(staging):
             raise OSError("simulated cleanup failure")
@@ -351,7 +354,7 @@ def test_publish_failure_with_cleanup_error(monkeypatch):
             m.setattr(Path, "hardlink_to", fail_link)
             save(c, pic(), 500)
             with pytest.raises(OSError, match="simulated publish failure"):
-                upload.store(path, BytesIO(pic()))
+                upload_service.store(path, BytesIO(pic()))
         assert not path.exists()
         assert recent(c) == ([], [])
         assert save(c, pic()).json()["question_id"] == 1
@@ -362,12 +365,12 @@ def test_publish_failure_with_cleanup_error(monkeypatch):
 )
 def test_cleanup_during_publish_race(monkeypatch, role, append_failure):
     with TestClient(app) as a, TestClient(app) as b:
-        path = upload.path_for(login(a))
+        path = upload_service.path_for(login(a))
         b.cookies.update(a.cookies)
         fast, slow = pic(color="blue"), pic(color="green")
         ready, resume = Event(), Event()
         roles, observations, results = {}, [], []
-        insert = upload.insert_original
+        insert = upload_dao.insert_original
 
         def insert_with_gate(target, data, *, initialize=False):
             if append_failure and target == path and data == slow:
@@ -387,7 +390,7 @@ def test_cleanup_during_publish_race(monkeypatch, role, append_failure):
                 )
                 raise OSError("simulated cleanup failure")
 
-        monkeypatch.setattr(upload, "insert_original", insert_with_gate)
+        monkeypatch.setattr(upload_dao, "insert_original", insert_with_gate)
         intercept_staging_cleanup(monkeypatch, path.parent, cleanup)
         thread = Thread(
             target=lambda: results.append(
@@ -421,7 +424,7 @@ def test_cleanup_during_publish_race(monkeypatch, role, append_failure):
 def test_damaged_existing_library_is_preserved():
     with TestClient(app) as c:
         owner = login(c)
-        path = upload.path_for(owner)
+        path = upload_service.path_for(owner)
         path.parent.mkdir()
         with storage.database_at(path) as db:
             db.execute("CREATE TABLE unrelated(value TEXT)")
@@ -435,7 +438,7 @@ def test_damaged_existing_library_is_preserved():
 def test_concurrent_initialization(monkeypatch, rollback):
 
     with TestClient(app) as c:
-        path = upload.path_for(login(c))
+        path = upload_service.path_for(login(c))
         paused, resume = Event(), Event()
         result = []
         slow, fast = pic(color="green"), pic(color="blue")
@@ -455,11 +458,11 @@ def test_concurrent_initialization(monkeypatch, rollback):
 
         def writer():
             try:
-                result.append(upload.store(path, BytesIO(slow))["question_id"])
+                result.append(upload_service.store(path, BytesIO(slow))["question_id"])
             except sqlite3.OperationalError:
                 result.append("rollback")
 
-        monkeypatch.setattr(upload, "database_at", hold_before_commit)
+        monkeypatch.setattr(upload_dao, "database_at", hold_before_commit)
         thread = Thread(target=writer, name="paused-initializer")
         thread.start()
         try:
@@ -489,7 +492,7 @@ def test_storage_failure_rolls_back(tmp_path, monkeypatch):
                 raise sqlite3.OperationalError(f"injected error at {path}")
 
         with monkeypatch.context() as scoped:
-            scoped.setattr(upload, "database_at", fail_commit)
+            scoped.setattr(upload_dao, "database_at", fail_commit)
             assert str(tmp_path) not in save(c, pic(color="green"), 500).text
             assert str(tmp_path) not in checked(c.get(QUERY), 500).text
         assert recent(c)[1] == [first]

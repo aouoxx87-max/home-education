@@ -5,7 +5,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.session.router import router as session_router
 from app.subjects import router as subjects_router
-from app.subjects.math.upload import router as originals_router
+from app.subjects.math.upload.upload_router import router as originals_router
 
 app = FastAPI(title="星芽学园")
 app.include_router(originals_router)

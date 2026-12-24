@@ -51,7 +51,7 @@ backend/
 | 历史错题 | `mistakes/index.tsx` | `mistakes/__init__.py` | `/api/subjects/<学科>/mistakes` |
 | 最近练习 | `practice/index.tsx` | `practice/__init__.py` | `/api/subjects/<学科>/practice` |
 | 近期考试 | `exams/index.tsx` | `exams/__init__.py` | `/api/subjects/<学科>/exams` |
-| 数学错题截图 | `math/papers/Upload.tsx` | `math/upload.py` | `/math/upload/query`（保存：`POST /math/upload`） |
+| 数学错题截图 | `math/papers/Upload.tsx` | `math/upload/` | `/math/upload/query`（保存：`POST /math/upload`） |
 | 原试卷记录 | `math/History.tsx` | `math/papers/` | `/api/subjects/math/papers` |
 | 每日总结 | `daily-summary/index.tsx` | `daily_summary/__init__.py` | `/api/subjects/<学科>/daily-summary` |
 
