@@ -54,6 +54,17 @@ async function validate(file: File) {
   try {
     if (bitmap.width * bitmap.height > 24_000_000) throw new Error('图片不能超过 2400 万像素。')
   } finally { bitmap.close() }
+  if (!png) {
+    const worker = new Worker(new URL('./jpeg.worker.ts', import.meta.url), {type:'module'})
+    try {
+      const complete = await new Promise<boolean>((resolve, reject) => {
+        worker.onmessage = e => resolve(e.data === true)
+        worker.onerror = () => reject(damaged())
+        worker.postMessage(bytes.buffer, [bytes.buffer])
+      })
+      if (!complete) throw damaged()
+    } finally { worker.terminate() }
+  }
 }
 
 type RecentState = 'loading' | 'empty' | 'ready' | 'error'

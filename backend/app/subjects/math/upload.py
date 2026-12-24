@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
 from PIL import Image
+from simplejpeg import decode_jpeg
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
@@ -74,6 +75,14 @@ def read_image(file):
                 raise HTTPException(422, "图片不能超过 2400 万像素")
             if getattr(image, "n_frames", 1) != 1:
                 raise HTTPException(422, "仅支持单帧图片")
+            if image.format == "JPEG":
+                # Unlike a display decoder, reject recoverable entropy/scan errors.
+                decode_jpeg(
+                    data,
+                    colorspace="CMYK" if image.mode == "CMYK" else "RGB",
+                    strict=True,
+                )
+                return data
             image.verify()
             # Pillow's PNG verifier stops at the IEND header, before its CRC.
             # Check that final chunk too, without trimming any trailing metadata.

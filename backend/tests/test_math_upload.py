@@ -171,6 +171,19 @@ def test_isolation_bytes_order_retention_and_restart(tmp_path):
             assert db.execute("SELECT count(*) FROM bank_questions").fetchone()[0] == 0
 
 
+def test_jpeg_scan_integrity(tmp_path):
+    from original_samples import sample
+
+    with TestClient(app) as c:
+        login(c)
+        save(c, sample("short-scan"), 422)
+        assert recent(c) == ([], [])
+        for kind in ("baseline", "progressive", "restart", "cmyk"):
+            data = sample(kind)
+            save(c, data)
+            assert recent(c)[1][0] == data
+
+
 def test_form_format_and_limits(tmp_path):
     with TestClient(app) as c:
         login(c)

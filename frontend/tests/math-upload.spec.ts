@@ -174,6 +174,22 @@ test('保存后忽略迟到的旧查询；仍在弹层中的图延后释放', as
   await page.getByRole('button',{name:'关闭'}).click(); expect(await urlCount(page)).toBe(0)
 })
 
+const sample = (kind: string) => execFileSync(resolve('../backend/.venv/bin/python'), ['-I',resolve('../backend/tests/original_samples.py'),kind])
+
+test('残缺扫描 JPEG 不替换，完整渐进、重启标记、CMYK 及 EXIF 可保存', async ({page}) => {
+  await login(page); const input = page.getByLabel('错题截图')
+  await input.setInputFiles(await png(page)); await expect(pending(page)).toBeVisible()
+  const src = await pending(page).getAttribute('src'); let posts = 0
+  page.on('request', r => {if (r.method() === 'POST') posts++})
+  const jpg = (kind:string) => ({name:kind+'.jpg',mimeType:'image/jpeg',buffer:sample(kind)})
+  await input.setInputFiles(jpg('short-scan')); await expect(page.getByRole('alert')).toContainText('损坏')
+  await expect(pending(page)).toHaveAttribute('src',src!); expect(posts).toBe(0)
+  for (const kind of ['baseline','progressive','restart','cmyk']) {
+    await input.setInputFiles(jpg(kind)); await expect(page.getByRole('heading',{name:kind+'.jpg'})).toBeVisible()
+  }
+  await save(page).click(); await expect(cards(page)).toHaveCount(1); expect(posts).toBe(1)
+})
+
 test('库视图交替：同编号同秒仍取当前文件并释放旧弹层', async ({page}) => {
   await watchUrls(page)
   let generation = 0, release!: () => void
