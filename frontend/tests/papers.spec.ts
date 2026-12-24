@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { openLegacyPaper } from './legacy-paper'
 
 async function image(page: Page, blank = false) {
   const encoded = await page.evaluate((empty) => {
@@ -26,22 +27,11 @@ async function image(page: Page, blank = false) {
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
   await page.getByText('一键体验').click()
-  await page.getByRole('link', { name: '上传错题', exact: false }).click()
 })
 
 test('模拟方舟、分题预览、草稿恢复与逐题确认', async ({ page }) => {
-  let sends = 0
-  page.on('request', r => { if (r.method() === 'POST' && r.url().includes('/papers')) sends++ })
-  await expect(page.getByText(/所选图片将发送至火山方舟/)).toBeVisible()
   const file = await image(page)
-  const input = page.getByLabel('试卷图片')
-  await input.setInputFiles(file)
-  await page.getByText('旋转').click()
-  await page.getByRole('button',{name:'删除',exact:true}).click()
-  await expect(page.getByRole('button',{ name:'开始识别', exact:true })).toBeDisabled()
-  expect(sends).toBe(0)
-  await input.setInputFiles(file)
-  await page.getByRole('button',{ name:'开始识别', exact:true }).click()
+  await openLegacyPaper(page, file)
   await expect(page.getByRole('checkbox')).toHaveCount(3, { timeout: 30000 })
   await page.getByRole('button', { name: '校对第 1 题' }).click()
   await expect(page.locator('.frame')).toHaveCount(3)
@@ -57,14 +47,16 @@ test('模拟方舟、分题预览、草稿恢复与逐题确认', async ({ page 
   await page.getByRole('button', { name: '确认校对' }).click()
   await page.getByRole('link', { name: /返回历史错题/ }).click()
   await page.getByRole('link', { name: '上传错题', exact: false }).click()
-  await input.setInputFiles(file)
-  await page.getByRole('button',{ name:'开始识别', exact:true }).click()
+  await expect(page.getByText('暂无上传记录')).toBeVisible()
+  await page.getByRole('link', { name: /返回历史错题/ }).click()
+  await page.getByText('更多', {exact:true}).click()
+  await page.getByRole('button',{name:'上传记录',exact:true}).click()
+  await page.getByRole('region',{name:'原试卷上传记录'}).getByRole('link').click()
   await expect(page.getByRole('checkbox')).toHaveCount(3)
 })
 
 test('空白卷显示识别失败，在同一张试卷重试', async ({ page }) => {
-  await page.getByLabel('试卷图片').setInputFiles(await image(page, true))
-  await page.getByRole('button',{ name:'开始识别', exact:true }).click()
+  await openLegacyPaper(page, await image(page, true))
   const failed = page.getByRole('heading', { name: '识别未完成' })
   await expect(failed).toBeVisible({ timeout: 30000 })
   const retry = page.waitForResponse((response) => response.url().endsWith('/retry'))
@@ -77,13 +69,11 @@ test('空白卷显示识别失败，在同一张试卷重试', async ({ page }) 
   await expect(failed).toBeVisible()
   await page.getByRole('link', { name: /返回历史错题/ }).click()
   await page.getByRole('link', { name: '上传错题', exact: false }).click()
-  await expect(page.locator('.recent button')).toHaveCount(1)
+  await expect(page.getByText('暂无上传记录')).toBeVisible()
 })
 
 test('单题图片按一个来源保存并默认选中', async ({ page }) => {
-  await page.getByLabel('图片类型').selectOption('single')
-  await page.getByLabel('试卷图片').setInputFiles(await image(page))
-  await page.getByRole('button',{ name:'开始识别', exact:true }).click()
+  await openLegacyPaper(page, await image(page), 'single')
   await expect(page.getByRole('heading', { name: '哪些题做错了？' })).toBeVisible({ timeout: 30000 })
   await expect(page.getByRole('checkbox')).toHaveCount(1)
   await expect(page.getByRole('checkbox')).toBeChecked()

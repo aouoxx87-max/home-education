@@ -24,7 +24,8 @@ export function History({
   const [status, filter] = useState(memory.status),
     [topic, choose] = useState(memory.topic),
     [feed, set] = useState<Feed>(),
-    [recent, records] = useState<Recent[]>([]),
+    [recent, records] = useState<Recent[]>(),
+    [recordsOpen, showRecords] = useState(false),
     [err, fail] = useState(''),
     [busy, wait] = useState(false),
     [tick, reload] = useState(0),
@@ -77,7 +78,7 @@ export function History({
       wait(false)
     }
   }
-  const pending = recent.find((r) => r.stage !== 'ready' || r.pending)
+  const pending = recent?.find((r) => r.stage !== 'ready' || r.pending)
   return (
     <main className="m-wrap history">
       <div className="m-top">
@@ -90,7 +91,10 @@ export function History({
             <div>
               <button onClick={() => more('practice')}>最近练习</button>
               <button onClick={() => more('exams')}>近期考试</button>
-              <a href="#math/upload">上传记录</a>
+              <button aria-expanded={recordsOpen} aria-controls="paper-records" onClick={e => {
+                showRecords(!recordsOpen)
+                e.currentTarget.closest('details')!.open = false
+              }}>上传记录</button>
             </div>
           </details>
           <a className="m-primary" href="#math/upload">
@@ -98,6 +102,14 @@ export function History({
           </a>
         </div>
       </div>
+      {recordsOpen && <section className="m-panel paper-records" id="paper-records" aria-label="原试卷上传记录">
+        <div className="bar m-line"><h2>原试卷上传记录</h2><button onClick={() => showRecords(false)}>收起</button></div>
+        {!recent && <p>{err ? '试卷记录加载失败' : '正在加载…'}</p>}
+        {recent?.length === 0 && <p>暂无试卷记录</p>}
+        {recent?.map(p => <a key={p.id} href={'#math/paper/' + p.id}>
+          <strong>{p.name}</strong><small>{p.stage === 'ready' ? `${p.total} 题 · ${p.pending} 题待校对` : p.stage === 'failed' ? '识别未完成' : '查看进度'} →</small>
+        </a>)}
+      </section>}
       <div className="title-row">
         <h1>历史错题</h1>
         <small>{feed ? `共 ${feed.total} 题` : '正在加载…'}</small>

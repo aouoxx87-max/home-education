@@ -110,6 +110,8 @@
   display: block;
   padding: 7px;
 }
+.paper-records > a { display: grid; gap: 3px; padding-block: 12px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.paper-records > a:last-child { border-bottom: 0; }
 .controls {
   margin: 16px 0;
 }

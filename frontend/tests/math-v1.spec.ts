@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { isolatedServer } from './isolated-server'
+import { openLegacyPaper } from './legacy-paper'
 
 async function synthetic(page: Page) {
   return {
@@ -81,8 +82,7 @@ test('合成整卷四选二、刷新重启、模拟视觉风筝与五态双尺�
     await page.getByRole('button', { name: '一键体验' }).click()
     await page.getByText('上传第一道错题').click()
     await shot('02-上传试卷')
-    await page.getByLabel('试卷图片').setInputFiles(await synthetic(page))
-    await page.getByRole('button',{ name:'开始识别', exact:true }).click()
+    await openLegacyPaper(page, await synthetic(page))
     await expect(page.getByRole('heading', { name: '哪些题做错了？' })).toBeVisible({ timeout: 40000 })
     const paperUrl = page.url()
     const paperPath = base + '/papers/' + paperUrl.split('/').at(-1)

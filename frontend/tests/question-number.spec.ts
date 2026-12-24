@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from '@playwright/test'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { openLegacyPaper } from './legacy-paper'
 import { resolve } from 'node:path'
 
 test('离线合成回放：识别、校对、历史与学习共用正文，人工输入仍保留', async ({page, context, baseURL}) => {
@@ -22,9 +23,7 @@ test('离线合成回放：识别、校对、历史与学习共用正文，人�
   const displays: string[]=[]
   await page.goto('/')
   await page.getByRole('button',{name:'一键体验'}).click()
-  await page.getByText('上传第一道错题').click()
-  await page.getByLabel('试卷图片').setInputFiles(resolve('public/vision-samples/page.png'))
-  await page.getByRole('button',{name:'开始识别',exact:true}).click()
+  await openLegacyPaper(page, {name:'合成整页.png',mimeType:'image/png',buffer:readFileSync(resolve('public/vision-samples/page.png'))})
   const rows=page.locator('.select-row'), row=rows.first()
   await expect(rows).toHaveCount(3)
   const paperUrl=page.url()
