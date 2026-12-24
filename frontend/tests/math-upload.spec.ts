@@ -174,6 +174,34 @@ test('保存后忽略迟到的旧查询；仍在弹层中的图延后释放', as
   await page.getByRole('button',{name:'关闭'}).click(); expect(await urlCount(page)).toBe(0)
 })
 
+test('390 窄屏真实放大，横图及长图滚动可达末端', async ({page}) => {
+  await page.setViewportSize({width:390,height:844}); await login(page)
+  const input = page.getByLabel('错题截图')
+  async function choose(w:number,h:number) {
+    const b64 = await page.evaluate(([w,h]) => {
+      const c=document.createElement('canvas'); c.width=w; c.height=h
+      c.getContext('2d')!.fillRect(w-5,h-5,5,5); return c.toDataURL().split(',')[1]
+    },[w,h])
+    await input.setInputFiles({name:`${w}×${h}.png`,mimeType:'image/png',buffer:Buffer.from(b64,'base64')})
+    await expect(save(page)).toBeEnabled()
+  }
+  await choose(1200,200); await save(page).click(); await expect(cards(page)).toHaveCount(1)
+  await choose(140,2400); const local = await pending(page).getAttribute('src')
+  const card = cards(page).locator('img'), dlg = page.getByRole('dialog'), full = dlg.locator('img')
+  const preview = await card.evaluate((im:HTMLImageElement) => Math.min(im.clientWidth, im.clientHeight*im.naturalWidth/im.naturalHeight))
+  await cards(page).getByRole('button').click(); const fit = (await full.boundingBox())!.width
+  console.log('ZOOM fit/card', fit, preview); expect(fit).toBeGreaterThanOrEqual(preview)
+  await dlg.getByRole('button',{name:'放大原图'}).click(); const zoom = (await full.boundingBox())!.width
+  expect(zoom).toBeGreaterThan(fit); expect(zoom).toBeGreaterThanOrEqual(1200)
+  const scroll = dlg.getByRole('region',{name:'图片查看区'})
+  const right = await scroll.evaluate(el=>{el.scrollLeft=el.scrollWidth;return [el.scrollLeft,el.scrollWidth-el.clientWidth]})
+  expect(right[0]).toBeGreaterThan(0); expect(right[0]).toBe(right[1]); await dlg.getByRole('button',{name:'关闭'}).click()
+  await expect(pending(page)).toHaveAttribute('src',local!); await page.getByRole('button',{name:'放大待上传截图'}).click()
+  const bottom = await scroll.evaluate(el=>{el.scrollTop=el.scrollHeight;return [el.scrollTop,el.scrollHeight-el.clientHeight]})
+  expect(bottom[0]).toBeGreaterThan(0); expect(bottom[0]).toBe(bottom[1]); await page.keyboard.press('Escape')
+  await expect(pending(page)).toHaveAttribute('src',local!); console.log('ZOOM zoom/right/bottom',zoom,right,bottom)
+})
+
 test('写后 504 先核对，未写 HTML 和非法回执不清图不重发', async ({page}) => {
   await page.addInitScript(() => {
     const original = window.fetch.bind(window)

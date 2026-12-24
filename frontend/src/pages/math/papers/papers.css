@@ -63,7 +63,11 @@
 .original-grid button { display: block; width: 100%; background: #eff6ff; border-radius: 12px; padding: 8px; }
 .original-grid img { display: block; width: 100%; height: 160px; object-fit: contain; }
 .original-grid time { color: var(--muted); font-size: .9em; }
-.original-full { display: block; max-width: 100%; max-height: 72svh; object-fit: contain; margin: auto; }
+dialog:has(.original-scroll) { width: min(96vw, 1100px); max-width: 96vw; }
+dialog:has(.original-scroll) .dialog-content { padding: 16px; }
+.original-scroll { overflow: auto; max-height: calc(100dvh - 150px); margin-top: 10px; }
+.original-full { display: block; width: 100%; height: auto; max-width: none; }
+.original-full.enlarged { width: auto; min-width: 200%; }
 .math-v1 .upload .dropzone.over { background: #daeeff; }
 .upload .primary:disabled { opacity: .55; }
 @media (max-width: 640px) { .original-grid { grid-template-columns: minmax(0, 1fr); } }

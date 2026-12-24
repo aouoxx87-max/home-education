@@ -21,6 +21,18 @@ function Screenshot({ file, alt, className }: { file: File; alt: string; classNa
   return <img ref={ref} alt={alt} className={className} />
 }
 
+function OriginalViewer({file, title, close}: {file:File; title:string; close:()=>void}) {
+  const [enlarged, setEnlarged] = useState(false)
+  return <Dialog title={title} onClose={close}>
+    <button className="outlined" onClick={() => setEnlarged(!enlarged)} aria-pressed={enlarged}>
+      {enlarged ? '适应宽度' : '放大原图'}
+    </button>
+    <div role="region" aria-label="图片查看区" tabIndex={0} className="original-scroll">
+      <Screenshot className={'original-full' + (enlarged ? ' enlarged' : '')} alt={title} file={file}/>
+    </div>
+  </Dialog>
+}
+
 async function validate(file: File) {
   if (!file.size) throw new Error('图片为空，请重新选择。')
   if (file.size > 16 * 1024 * 1024) throw new Error('图片不能超过 16 MiB。')
@@ -190,6 +202,6 @@ export function Upload() {
         <strong>编号 {row.question_id}</strong><time dateTime={row.create_time}>{new Date(row.create_time).toLocaleString()}</time>
       </article>)}</div>}
     </section>
-    {zoom && <Dialog title={zoom.title} onClose={() => setZoom(undefined)}><Screenshot className="original-full" alt={zoom.title} file={zoom.file}/></Dialog>}
+    {zoom && <OriginalViewer file={zoom.file} title={zoom.title} close={() => setZoom(undefined)}/>}
   </>
 }
