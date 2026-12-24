@@ -3,6 +3,7 @@ import { CloudUpload, Trash2 } from 'lucide-react'
 import { buf as crc32 } from 'crc-32'
 import { queryOriginals, saveOriginal, type Original } from '../../../api/math'
 import { Dialog } from '../../../components/dialog'
+import type { JpegResult } from './jpeg.worker'
 
 // A card and the open dialog can outlive each other. Release the URL only
 // when the last mounted <img> stops displaying this particular File.
@@ -33,11 +34,13 @@ function OriginalViewer({file, title, close}: {file:File; title:string; close:()
   </Dialog>
 }
 
-async function validate(file: File) {
+async function validate(file: File, signal: AbortSignal) {
   if (!file.size) throw new Error('图片为空，请重新选择。')
   if (file.size > 16 * 1024 * 1024) throw new Error('图片不能超过 16 MiB。')
   const bytes = new Uint8Array(await file.arrayBuffer())
+  signal.throwIfAborted()
   const damaged = () => new Error('图片损坏，无法预览。')
+  const resource = () => new Error('校验图片的可用内存不足，请关闭其他页面或选择较小的图片。')
   const png = [137, 80, 78, 71, 13, 10, 26, 10].every((v, i) => bytes[i] === v)
   if (!png && !(bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255)) {
     throw new Error('请选择 JPG 或 PNG 图片。')
@@ -71,20 +74,32 @@ async function validate(file: File) {
     while (end > 0 && bytes[end - 1] !== 0xff) end = bytes.lastIndexOf(0xd9, end - 1)
     if (end <= 0) throw damaged()
   }
-  const bitmap = await createImageBitmap(file).catch(() => { throw damaged() })
-  try {
-    if (bitmap.width * bitmap.height > 24_000_000) throw new Error('图片不能超过 2400 万像素。')
-  } finally { bitmap.close() }
+  const bitmap = await createImageBitmap(file).catch((error: Error) => {
+    if (error.name === 'QuotaExceededError' || /out of memory|allocation failed/i.test(error.message)) throw resource()
+    throw damaged()
+  })
+  const pixels = bitmap.width * bitmap.height
+  bitmap.close()
+  signal.throwIfAborted()
+  if (pixels > 24_000_000) throw new Error('图片不能超过 2400 万像素。')
   if (!png) {
     const worker = new Worker(new URL('./jpeg.worker.ts', import.meta.url), {type:'module'})
+    let stop: (() => void) | undefined
     try {
-      const complete = await new Promise<boolean>((resolve, reject) => {
-        worker.onmessage = e => resolve(e.data === true)
-        worker.onerror = () => reject(damaged())
-        worker.postMessage(bytes.buffer, [bytes.buffer])
+      const result = await new Promise<JpegResult>((resolve, reject) => {
+        stop = () => reject(signal.reason)
+        signal.addEventListener('abort', stop, {once:true})
+        worker.onmessage = e => resolve(e.data)
+        worker.onerror = worker.onmessageerror = () => reject(new Error('无法完成图片校验，请更换图片或稍后再试。'))
+        worker.postMessage({bytes:bytes.buffer, pixels}, [bytes.buffer])
       })
-      if (!complete) throw damaged()
-    } finally { worker.terminate() }
+      if (result === 'resource') throw resource()
+      if (result === 'pixels') throw new Error('图片不能超过 2400 万像素。')
+      if (result !== 'valid') throw damaged()
+    } finally {
+      if (stop) signal.removeEventListener('abort', stop)
+      worker.terminate()
+    }
   }
 }
 
@@ -96,7 +111,7 @@ export function Upload() {
   const [recent, setRecent] = useState<Original[]>([]), [state, setState] = useState<RecentState>('loading')
   const [queryError, setQueryError] = useState(''), [dragging, setDragging] = useState(false)
   const [zoom, setZoom] = useState<{ file: File; title: string; recent?: boolean }>()
-  const input = useRef<HTMLInputElement>(null), selection = useRef(0)
+  const input = useRef<HTMLInputElement>(null), selection = useRef<AbortController | null>(null)
   const writing = useRef<AbortController | null>(null), reading = useRef<AbortController | null>(null)
 
   const refresh = useCallback(async (saved = false) => {
@@ -121,20 +136,22 @@ export function Upload() {
 
   useEffect(() => {
     void refresh()
-    return () => { reading.current?.abort(); writing.current?.abort(); selection.current++ }
+    return () => { reading.current?.abort(); writing.current?.abort(); selection.current?.abort() }
   }, [refresh])
 
   const choose = useCallback(async (files: File[]) => {
     if (writing.current || !files.length) return
-    const id = ++selection.current
+    selection.current?.abort()
+    const ctrl = new AbortController()
+    selection.current = ctrl
     setDragging(false); fail(''); say(''); check(true)
     try {
       if (files.length !== 1) throw new Error('每次只能选择一张图片。')
-      await validate(files[0])
-      if (selection.current === id) setFile(files[0])
+      await validate(files[0], ctrl.signal)
+      if (!ctrl.signal.aborted) setFile(files[0])
     } catch (e) {
-      if (selection.current === id) fail(e instanceof Error ? e.message : '无法读取图片。')
-    } finally { if (selection.current === id) check(false) }
+      if (!ctrl.signal.aborted) fail(e instanceof Error ? e.message : '无法读取图片。')
+    } finally { if (!ctrl.signal.aborted) check(false) }
   }, [])
 
   useEffect(() => {
@@ -148,7 +165,7 @@ export function Upload() {
   }, [choose, zoom])
 
   function remove() {
-    selection.current++; check(false); setFile(undefined)
+    selection.current?.abort(); check(false); setFile(undefined)
     if (input.current) input.current.value = ''
     fail(''); say('')
   }

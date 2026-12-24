@@ -8,6 +8,11 @@ from PIL import Image, PngImagePlugin
 
 def sample(kind):
     out = BytesIO()
+    if kind in {"cmyk-limit", "cmyk-over"}:
+        width = 6000 if kind == "cmyk-limit" else 6001
+        with Image.new("CMYK", (width, 4000), "darkred") as im:
+            im.save(out, "JPEG")
+        return out.getvalue()
     if kind in {"apng-default", "text-crc"}:
         with Image.new("RGBA", (32, 16), (2, 4, 8, 0)) as im:
             if kind == "apng-default":

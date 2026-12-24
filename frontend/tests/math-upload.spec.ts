@@ -241,7 +241,53 @@ test('写后 504 先核对，未写 HTML 和非法回执不清图不重发', asy
   expect([posts,reads]).toEqual([9,3])
 })
 
-const sample = (kind: string) => execFileSync(resolve('../backend/.venv/bin/python'), ['-I',resolve('../backend/tests/original_samples.py'),kind])
+const sample = (kind: string) => execFileSync(resolve('../backend/.venv/bin/python'), ['-I',resolve('../backend/tests/original_samples.py'),kind], {maxBuffer:2 * 1024 * 1024})
+
+test('CMYK 恰 2400 万像素可替换保存，查询原字节一致', async ({page}) => {
+  await login(page); const input = page.getByLabel('错题截图'); let posts = 0
+  page.on('request', r => { if (r.method() === 'POST') posts++ })
+  const choose = (kind:string, buffer = sample(kind)) => input.setInputFiles({name:kind+'.jpg',mimeType:'image/jpeg',buffer})
+  await choose('baseline'); await expect(pending(page)).toBeVisible()
+  const exact = Buffer.alloc(16*1024*1024); sample('baseline').copy(exact)
+  await choose('16MiB',exact); await expect(page.getByRole('heading',{name:'16MiB.jpg'})).toBeVisible()
+  const src = await pending(page).getAttribute('src')
+  await choose('over-bytes', Buffer.concat([exact,Buffer.alloc(1)])); await expect(page.getByRole('alert')).toContainText('16 MiB')
+  await choose('cmyk-over'); await expect(page.getByRole('alert')).toContainText('2400 万像素')
+  await expect(pending(page)).toHaveAttribute('src',src!); expect(posts).toBe(0)
+  const original = sample('cmyk-limit'); await choose('cmyk-limit',original)
+  await expect(page.getByRole('heading',{name:'cmyk-limit.jpg'})).toBeVisible({timeout:15_000})
+  const dims = await pending(page).evaluate(async (im:HTMLImageElement) => {await im.decode(); return [im.naturalWidth,im.naturalHeight]})
+  expect(dims).toEqual([6000,4000]); expect(posts).toBe(0)
+  const saved = page.waitForResponse(r => new URL(r.url()).pathname === '/math/upload' && r.request().method() === 'POST')
+  await save(page).click(); expect((await saved).status()).toBe(201); await expect(cards(page)).toHaveCount(1)
+  const result = await cards(page).locator('img').evaluate(async (im:HTMLImageElement) => {
+    const blob = await (await fetch(im.src)).blob(), reader = new FileReader()
+    return new Promise<string>((done,fail) => {reader.onload=()=>done(String(reader.result).split(',')[1]); reader.onerror=fail; reader.readAsDataURL(blob)})
+  })
+  expect(Buffer.from(result,'base64').equals(original)).toBe(true); expect(posts).toBe(1)
+  console.log('CMYK original/returned bytes, dimensions', original.length,Buffer.from(result,'base64').length,dims)
+})
+
+test('严格 JPEG 校验预算不足不是格式损坏，保留原图且不发送', async ({page}) => {
+  await login(page); const input = page.getByLabel('错题截图'); let posts=0
+  page.on('request', r=>{if (r.method()==='POST') posts++})
+  await input.setInputFiles({name:'原图.jpg',mimeType:'image/jpeg',buffer:sample('baseline')}); await expect(pending(page)).toBeVisible()
+  const src = await pending(page).getAttribute('src')
+  // For this validation only, give the real worker the accounting budget of a tiny image.
+  await page.evaluate(() => {
+    const send=Worker.prototype.postMessage
+    Worker.prototype.postMessage = function(message, options) {
+      Worker.prototype.postMessage=send
+      send.call(this, {...message, pixels:1}, Array.isArray(options) ? {transfer:options} : options)
+    }
+  })
+  await input.setInputFiles({name:'预算不足.jpg',mimeType:'image/jpeg',buffer:sample('cmyk')})
+  await expect(page.getByRole('alert')).toContainText('内存不足'); await expect(page.getByRole('alert')).not.toContainText('损坏')
+  await expect(pending(page)).toHaveAttribute('src',src!)
+  await input.setInputFiles({name:'截断.jpg',mimeType:'image/jpeg',buffer:sample('short-scan')})
+  await expect(page.getByRole('alert')).toContainText('损坏'); await expect(pending(page)).toHaveAttribute('src',src!)
+  expect(posts).toBe(0)
+})
 
 for (const kind of ['apng-default', 'text-crc']) test(`PNG 完整性 ${kind} 不影响待传图`, async ({page}) => {
   await login(page); const input = page.getByLabel('错题截图'); let posts = 0
