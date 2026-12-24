@@ -69,8 +69,12 @@ test('按钮、拖入和粘贴只预览；无效替换保留，保存写锁与�
   const initial = await pending(page).getAttribute('src')
   await transfer(page, 'drop', ['a.png', 'b.png'], file.buffer)
   await expect(page.getByRole('alert')).toContainText('一张')
-  await input.setInputFiles({...file, buffer:file.buffer.subarray(0, 14)})
+  await input.setInputFiles({...file, buffer:file.buffer.subarray(0, -1)})
   await expect(page.getByRole('alert')).toContainText('损坏')
+  const animation = execFileSync(resolve('../backend/.venv/bin/python'), ['-I', '-c',
+    'import sys; from PIL import Image; im=Image.new("RGB",(16,16)); im.save(sys.stdout.buffer,"PNG",save_all=True,append_images=[Image.new("RGB",im.size,"blue")])'])
+  await input.setInputFiles({...file, buffer:animation})
+  await expect(page.getByRole('alert')).toContainText('单帧')
   await input.setInputFiles({...file, buffer:Buffer.alloc(16 * 1024 * 1024 + 1)})
   await expect(page.getByRole('alert')).toContainText('16 MiB')
   await input.setInputFiles({...file, buffer:Buffer.from('synthetic text')})
