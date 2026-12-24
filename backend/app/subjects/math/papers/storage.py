@@ -17,11 +17,15 @@ def root() -> Path:
 
 
 @contextmanager
-def database():
-    with closing(sqlite3.connect(root() / "vision.sqlite3", timeout=10)) as db, db:
+def database_at(path: Path):
+    with closing(sqlite3.connect(path, timeout=10)) as db, db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         yield db
+
+
+def database():
+    return database_at(root() / "vision.sqlite3")
 
 
 def initialize():

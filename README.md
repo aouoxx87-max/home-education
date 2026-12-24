@@ -51,7 +51,8 @@ backend/
 | 历史错题 | `mistakes/index.tsx` | `mistakes/__init__.py` | `/api/subjects/<学科>/mistakes` |
 | 最近练习 | `practice/index.tsx` | `practice/__init__.py` | `/api/subjects/<学科>/practice` |
 | 近期考试 | `exams/index.tsx` | `exams/__init__.py` | `/api/subjects/<学科>/exams` |
-| 数学错题上传 | `math/papers/index.tsx` | `math/papers/` | `/api/subjects/math/papers` |
+| 数学错题截图 | `math/papers/Upload.tsx` | `math/upload.py` | `/math/upload/query`（保存：`POST /math/upload`） |
+| 原试卷记录 | `math/History.tsx` | `math/papers/` | `/api/subjects/math/papers` |
 | 每日总结 | `daily-summary/index.tsx` | `daily_summary/__init__.py` | `/api/subjects/<学科>/daily-summary` |
 
 - 前端在各学科的 `index.ts` 注册页面，`layouts/school/` 负责学科和子菜单切换。页面专用内容放在对应子菜单中，通用界面与订正逻辑放在 `features/study/`。
@@ -60,9 +61,11 @@ backend/
 
 ### 数学试卷
 
-一键体验后打开「数学 → 上传错题」，选择或拖入一张 JPG、PNG 试卷（单页，最大 16 MB、2400 万像素），点击缩略图可放大查看。文字方向有误时先旋转。识别完成后从结果页开始校对，也可以稍后通过「最近上传」继续。
+一键体验后打开「数学 → 上传错题」，选择、拖入或粘贴一张单帧 JPG/PNG（最大 16 MiB、2400 万像素）。请先遮挡个人信息。预览不会上传；点击「上传并保存」才原样保存完整文件（包括元数据），不识别、不裁剪、不收录到历史错题。下方只展示本库最新三张，之前的记录不删除。
 
-- 图片只在本地预览，点击开始后服务端应用 EXIF 和旋转、去元数据，将这张图片发给火山方舟；失败不自动更换模型、不静默重传或使用本地 OCR。整页或单题均由模型直接定位并转录，绝不按题号或固定图形位置拆题。重试须再次查看图片并主动确认。
+截图位于 `XINGYA_VISION_DIR/originals/`，每个浏览器试卷库使用独立 SQLite 文件。备份请停服后复制整个数据目录，包括 `originals/`，并按私有学生资料保管。退出或服务重启后，同库 Cookie 重新登录仍可查看；清除或更换库 Cookie 后旧文件保留，但新库看不到。
+
+历史试卷与截图分开：在「历史错题 → 更多 → 上传记录」打开原试卷，可查看进度、校对或收录。主动重试旧卷时仍须再次查看图片、确认发送到火山方舟；失败不静默重传。
 - 在原图上对照题框、图框和裁图，确认标注、单位、同题小问及顺序；支持改字、框选、移块、调整题序和补题。如果有疑点，需明确核对。主动勾选才收录，题卡与详情使用同一版本的配图资源。
 - 定向原图保存在独立本地目录。SQLite 保存题目版本和直接裁自原图的 PNG BLOB。识别请求按库与请求 ID 幂等；已人工编辑或对应不清的新候选单列，不覆盖。
 
