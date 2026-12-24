@@ -108,7 +108,7 @@ test('按钮、拖入和粘贴只预览；无效替换保留，保存写锁与�
   const url = await cards(page).first().locator('img').getAttribute('src')
   await page.getByRole('button',{name:'刷新最近上传'}).click()
   await expect(page.getByRole('button',{name:'刷新最近上传'})).toBeEnabled()
-  await expect(cards(page).first().locator('img')).toHaveAttribute('src', url!)
+  await expect(cards(page).first().locator('img')).not.toHaveAttribute('src', url!)
   expect(posts).toBe(4); expect(unexpected).toEqual([]); expect(await urlCount(page)).toBe(3)
   await page.setViewportSize({width:390,height:844})
   expect(await page.locator('.original-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(1)
@@ -172,6 +172,38 @@ test('保存后忽略迟到的旧查询；仍在弹层中的图延后释放', as
   expect(await urlCount(page)).toBe(1)
   expect(await page.getByRole('dialog').locator('img').evaluate(async (img: HTMLImageElement) => {await img.decode(); return img.naturalWidth})).toBe(40)
   await page.getByRole('button',{name:'关闭'}).click(); expect(await urlCount(page)).toBe(0)
+})
+
+test('库视图交替：同编号同秒仍取当前文件并释放旧弹层', async ({page}) => {
+  await watchUrls(page)
+  let generation = 0, release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route(query, async route => {
+    const i = generation++
+    const b64 = await page.evaluate(w => {
+      const c = document.createElement('canvas'); c.width = w; c.height = w === 670 ? 280 : 190
+      return c.toDataURL().split(',')[1]
+    }, i % 2 ? 330 : 670)
+    const form = new FormData(), create_time = i < 2 ? '2026-01-01T00:00:00Z' : '2026-01-02T00:00:00Z'
+    form.append('items', JSON.stringify([{question_id:1, image:'image_1', create_time}]))
+    form.append('image_1', new Blob([Buffer.from(b64, 'base64')], {type:'image/png'}),'sample.png')
+    if (i === 1) await gate
+    const r = new Response(form)
+    await route.fulfill({contentType:r.headers.get('content-type')!, body:Buffer.from(await r.arrayBuffer())})
+  })
+  await login(page); const img = cards(page).locator('img')
+  const size = () => img.evaluate(async (im:HTMLImageElement) => {await im.decode(); return [im.naturalWidth,im.naturalHeight]})
+  await expect.poll(size).toEqual([670,280]); const old = await img.getAttribute('src')
+  await page.getByLabel('错题截图').setInputFiles(await png(page)); await expect(pending(page)).toBeVisible()
+  const local = await pending(page).getAttribute('src'), refresh = page.getByRole('button',{name:'刷新最近上传'})
+  await refresh.click(); await cards(page).getByRole('button').click(); release()
+  await expect.poll(size).toEqual([330,190]); await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(await page.evaluate(u => u! in window.uploadUrls, old)).toBe(false)
+  await expect(pending(page)).toHaveAttribute('src', local!)
+  const second = await img.getAttribute('src'); await refresh.click()
+  await expect.poll(size).toEqual([670,280]); await expect(cards(page).locator('time')).toHaveAttribute('datetime','2026-01-02T00:00:00Z')
+  expect(await page.evaluate(u => u! in window.uploadUrls, second)).toBe(false)
+  await expect(pending(page)).toHaveAttribute('src', local!)
 })
 
 test('实际重启后须重新登录，同库 Cookie 保留原图', async ({page}) => {

@@ -63,7 +63,7 @@ export function Upload() {
   const [error, fail] = useState(''), [notice, say] = useState('')
   const [recent, setRecent] = useState<Original[]>([]), [state, setState] = useState<RecentState>('loading')
   const [queryError, setQueryError] = useState(''), [dragging, setDragging] = useState(false)
-  const [zoom, setZoom] = useState<{ file: File; title: string }>()
+  const [zoom, setZoom] = useState<{ file: File; title: string; recent?: boolean }>()
   const input = useRef<HTMLInputElement>(null), selection = useRef(0)
   const writing = useRef<AbortController | null>(null), reading = useRef<AbortController | null>(null)
 
@@ -75,8 +75,9 @@ export function Upload() {
     try {
       const next = await queryOriginals(ctrl.signal)
       if (ctrl.signal.aborted) return
-      // IDs and original bytes are immutable within this authenticated screen.
-      setRecent(prev => next.map(row => prev.find(p => p.question_id === row.question_id) ?? row))
+      // Library-local IDs and timestamps are not identities across requests.
+      setZoom(current => current?.recent ? undefined : current)
+      setRecent(next)
       setState(next.length ? 'ready' : 'empty')
     } catch {
       if (ctrl.signal.aborted) return
@@ -164,7 +165,7 @@ export function Upload() {
       {state === 'error' && <p role="alert">{queryError}</p>}
       {state === 'empty' && <p>暂无上传记录</p>}
       {recent.length > 0 && <div className="original-grid">{recent.map(row => <article key={row.question_id}>
-        <button aria-label={`放大截图 ${row.question_id}`} onClick={() => setZoom({file: row.file, title: `截图 ${row.question_id}`})}>
+        <button aria-label={`放大截图 ${row.question_id}`} onClick={() => setZoom({file: row.file, title: `截图 ${row.question_id}`, recent: true})}>
           <Screenshot alt={`截图 ${row.question_id}`} file={row.file}/></button>
         <strong>编号 {row.question_id}</strong><time dateTime={row.create_time}>{new Date(row.create_time).toLocaleString()}</time>
       </article>)}</div>}
