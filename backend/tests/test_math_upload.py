@@ -187,6 +187,7 @@ def test_form_format_and_limits(tmp_path):
         save(c, b"", 422)
         save(c, pic("GIF"), 415)
         save(c, png[:-28], 422)
+        save(c, png[:-1], 422)
         save(c, pic("JPEG")[:-120], 422)
         save(
             c,
@@ -204,6 +205,14 @@ def test_form_format_and_limits(tmp_path):
         assert recent(c)[1] == [exact]
 
 
+def test_storage_failure_is_not_an_empty_library(tmp_path):
+    (tmp_path / "originals").write_bytes(b"not a directory")
+    with TestClient(app) as c:
+        login(c)
+        assert str(tmp_path) not in checked(c.get(QUERY), 500).text
+        assert str(tmp_path) not in save(c, pic(), 500).text
+
+
 def test_storage_failure_rolls_back(tmp_path, monkeypatch):
     with TestClient(app) as c:
         login(c)
@@ -211,8 +220,8 @@ def test_storage_failure_rolls_back(tmp_path, monkeypatch):
         save(c, first)
 
         @contextmanager
-        def fail_commit(path):
-            with storage.database_at(path) as db:
+        def fail_commit(path, **kwargs):
+            with storage.database_at(path, **kwargs) as db:
                 yield db
                 raise sqlite3.OperationalError(f"injected error at {path}")
 

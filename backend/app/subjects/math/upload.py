@@ -68,12 +68,21 @@ def read_image(file):
     if not data.startswith((PNG, JPEG)):
         raise HTTPException(415, "仅支持 JPG 或 PNG 格式")
     try:
-        with Image.open(BytesIO(data), formats=("JPEG", "PNG")) as image:
+        stream = BytesIO(data)
+        with Image.open(stream, formats=("JPEG", "PNG")) as image:
             if image.width * image.height > 24_000_000:
                 raise HTTPException(422, "图片不能超过 2400 万像素")
             if getattr(image, "n_frames", 1) != 1:
                 raise HTTPException(422, "仅支持单帧图片")
             image.verify()
+            # Pillow's PNG verifier stops at the IEND header, before its CRC.
+            # Check that final chunk too, without trimming any trailing metadata.
+            if (
+                image.format == "PNG"
+                and data[stream.tell() - 8 : stream.tell() + 4]
+                != b"\0\0\0\0IEND\xaeB`\x82"
+            ):
+                raise HTTPException(422, "图片损坏，无法完整读取")
         with Image.open(BytesIO(data), formats=("JPEG", "PNG")) as image:
             image.load()
     except Image.DecompressionBombError:
@@ -143,11 +152,13 @@ async def save_upload(request: Request, owner: Owner):
 @router.get("/query")
 def query_recent(owner: Owner):
     path = path_for(owner)
-    rows = []
-    if path.exists():
-        with database_at(path) as db:
-            rows = db.execute("""SELECT question_id,create_time,image FROM t_original_question
-                ORDER BY create_time DESC,question_id DESC LIMIT 3""").fetchall()
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return encode_recent([])
+    with database_at(path, readonly=True) as db:
+        rows = db.execute("""SELECT question_id,create_time,image FROM t_original_question
+            ORDER BY create_time DESC,question_id DESC LIMIT 3""").fetchall()
     return encode_recent(rows)
 
 

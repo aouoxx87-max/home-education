@@ -17,8 +17,9 @@ def root() -> Path:
 
 
 @contextmanager
-def database_at(path: Path):
-    with closing(sqlite3.connect(path, timeout=10)) as db, db:
+def database_at(path: Path, *, readonly=False):
+    target = path.absolute().as_uri() + "?mode=ro" if readonly else path
+    with closing(sqlite3.connect(target, uri=readonly, timeout=10)) as db, db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         yield db
