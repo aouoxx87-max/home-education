@@ -57,17 +57,29 @@ async function checkResponse(response: Response) {
 export type Original = { question_id: number; create_time: string; file: File }
 const originals = '/math/upload'
 
+function validRecord(id: unknown, time: unknown) {
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1 || typeof time !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(time)) return false
+  const date = new Date(time)
+  return Number.isFinite(date.getTime()) && date.toISOString() === time.replace('Z', '.000Z')
+}
+
 export async function saveOriginal(file: File, signal: AbortSignal) {
   const body = new FormData()
   body.append('image', file)
+  const unknown = '未收到有效保存回执，请先刷新最近上传核对，避免重复上传。'
   let response: Response
   try {
     response = await fetch(originals, { method: 'POST', body,
       signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]) })
-  } catch {
-    throw new Error('未收到保存结果，请先刷新最近上传核对，避免重复上传。')
+  } catch { throw new Error(unknown) }
+  if (response.status === 401) await checkResponse(response)
+  const json = response.headers.get('content-type')?.split(';')[0].trim() === 'application/json'
+  const receipt = json ? await response.json().catch(() => null) : null
+  if ([413, 415, 422, 500].includes(response.status) && typeof receipt?.detail === 'string' && receipt.detail) {
+    throw new Error(receipt.detail)
   }
-  await checkResponse(response)
+  if (response.status !== 201 || !validRecord(receipt?.question_id, receipt?.create_time)) throw new Error(unknown)
 }
 
 export async function queryOriginals(signal: AbortSignal): Promise<Original[]> {
@@ -82,8 +94,9 @@ export async function queryOriginals(signal: AbortSignal): Promise<Original[]> {
   if (!Array.isArray(items) || items.length > 3) throw new Error('截图清单无效')
   return items.map(({question_id, create_time, image}) => {
     const file = form.get(image)
-    if (!Number.isSafeInteger(question_id) || image !== `image_${question_id}` ||
-        !Number.isFinite(Date.parse(create_time)) || !(file instanceof File)) throw new Error('截图记录不完整')
+    if (!validRecord(question_id, create_time) || image !== `image_${question_id}` || !(file instanceof File)) {
+      throw new Error('截图记录不完整')
+    }
     return {question_id, create_time, file}
   })
 }

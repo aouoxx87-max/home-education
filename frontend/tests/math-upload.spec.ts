@@ -174,6 +174,45 @@ test('保存后忽略迟到的旧查询；仍在弹层中的图延后释放', as
   await page.getByRole('button',{name:'关闭'}).click(); expect(await urlCount(page)).toBe(0)
 })
 
+test('写后 504 先核对，未写 HTML 和非法回执不清图不重发', async ({page}) => {
+  await page.addInitScript(() => {
+    const original = window.fetch.bind(window)
+    let first = true
+    window.fetch = async (...args) => {
+      const reply = await original(...args)
+      if (first && String(args[0]).endsWith('/math/upload') && args[1]?.method === 'POST' && reply.status === 201) {
+        first = false; return new Response('gateway timeout', {status:504})
+      }
+      return reply
+    }
+  })
+  await login(page); await expect(page.getByText('暂无上传记录')).toBeVisible()
+  let posts = 0, reads = 0
+  page.on('request',r => {if (r.method()==='POST') posts++; if(r.url().endsWith('/upload/query')) reads++})
+  const input = page.getByLabel('错题截图'); await input.setInputFiles(await png(page)); await expect(pending(page)).toBeVisible()
+  const src = await pending(page).getAttribute('src'), alert = page.getByRole('alert'), refresh = page.getByRole('button',{name:'刷新最近上传'})
+  await save(page).click(); await expect(alert).toContainText('先刷新最近上传核对'); expect([posts,reads]).toEqual([1,0])
+  await expect(pending(page)).toHaveAttribute('src',src!); await refresh.click(); await expect(cards(page)).toHaveCount(1)
+  expect([posts,reads]).toEqual([1,1]); const time = '2026-01-01T00:00:00Z'
+  for (const [index,reply] of [
+    {status:200,contentType:'text/html',body:'<p>test fallback</p>'},
+    {status:201,contentType:'application/json',body:'{'},
+    {status:201,json:{question_id:0,create_time:time}},
+    {status:201,json:{question_id:1.5,create_time:time}},
+    {status:201,json:{question_id:1,create_time:'2026-02-30T00:00:00Z'}},
+    {status:201,json:{question_id:1,create_time:null}},
+    {status:502,json:{detail:'网关故障'}},
+  ].entries()) {
+    await page.route(post, r => r.fulfill(reply), {times:1})
+    await save(page).click(); await expect(alert).toContainText('先刷新最近上传核对')
+    await expect(pending(page)).toHaveAttribute('src',src!); await expect(page.getByText('上传成功')).toHaveCount(0)
+    expect([posts,reads]).toEqual([2+index,1]); await expect(save(page)).toBeEnabled()
+  }
+  await refresh.click(); await expect(refresh).toBeEnabled(); await expect(cards(page)).toHaveCount(1); expect([posts,reads]).toEqual([8,2])
+  await save(page).click(); await expect(cards(page)).toHaveCount(2); await expect(pending(page)).toHaveCount(0)
+  expect([posts,reads]).toEqual([9,3])
+})
+
 const sample = (kind: string) => execFileSync(resolve('../backend/.venv/bin/python'), ['-I',resolve('../backend/tests/original_samples.py'),kind])
 
 for (const kind of ['apng-default', 'text-crc']) test(`PNG 完整性 ${kind} 不影响待传图`, async ({page}) => {
