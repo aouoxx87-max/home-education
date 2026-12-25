@@ -14,11 +14,9 @@ export type HistoryMemory = {
 }
 export function History({
   memory,
-  onExpired,
   more,
 }: {
   memory: HistoryMemory
-  onExpired: () => void
   more: (s: 'practice' | 'exams') => void
 }) {
   const [status, filter] = useState(memory.status),
@@ -49,10 +47,10 @@ export function History({
       }
     }
     load().catch((e) => {
-      if (!ctrl.signal.aborted) fail(message(e, onExpired))
+      if (!ctrl.signal.aborted) fail(message(e))
     })
     return () => ctrl.abort()
-  }, [status, topic, tick, memory, onExpired])
+  }, [status, topic, tick, memory])
   function change(s: string, t: string) {
     memory.y = 0
     memory.pages = 1
@@ -73,7 +71,7 @@ export function History({
       set({ ...f, items: [...feed.items, ...f.items] })
       memory.pages++
     } catch (e) {
-      fail(message(e, onExpired))
+      fail(message(e))
     } finally {
       wait(false)
     }
@@ -83,7 +81,7 @@ export function History({
     <main className="m-wrap history">
       <div className="m-top">
         <strong>
-          星芽学园　<span>/ 数学</span>
+          笑笑错题本　<span>/ 数学</span>
         </strong>
         <div className="pick">
           <details className="more">

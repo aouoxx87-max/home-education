@@ -9,11 +9,9 @@ import './papers.css'
 
 export function Papers({
   id,
-  onExpired,
   done,
 }: {
   id?: string
-  onExpired: () => void
   done: (n: number, existing: number) => void
 }) {
   const [paper, set] = useState<Paper>(),
@@ -38,7 +36,7 @@ export function Papers({
         }
         if (!['ready', 'failed'].includes(p.stage)) timer = window.setTimeout(load, 350)
       } catch (e) {
-        if (!ctrl.signal.aborted) fail(message(e, onExpired))
+        if (!ctrl.signal.aborted) fail(message(e))
       }
     }
     load()
@@ -46,7 +44,7 @@ export function Papers({
       ctrl.abort()
       clearTimeout(timer)
     }
-  }, [id, onExpired, tick])
+  }, [id, tick])
   async function retry() {
     try {
       fail('')
@@ -57,7 +55,7 @@ export function Papers({
       }
       reload(tick + 1)
     } catch (e) {
-      fail(message(e, onExpired))
+      fail(message(e))
       showRetry(false)
     } finally { wait(false) }
   }
@@ -67,13 +65,13 @@ export function Papers({
     try {
       const p = await request<Paper>('/' + id + '/questions', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({count:paper.questions.length}) })
       set(p); edit(p.questions.length - 1)
-    } catch(e) { fail(message(e,onExpired)) } finally { wait(false) }
+    } catch(e) { fail(message(e)) } finally { wait(false) }
   }
   async function moveQuestion(qid: string, direction: -1 | 1) {
     if (!paper) return
     wait(true)
     try { set(await request<Paper>('/' + id + '/order', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({order:paper.questions.map(q=>q.id),id:qid,direction})})) }
-    catch(e) { fail(message(e,onExpired)) } finally { wait(false) }
+    catch(e) { fail(message(e)) } finally { wait(false) }
   }
   async function collect() {
     if (!paper) return
@@ -87,7 +85,7 @@ export function Papers({
       })
       done(r.added, r.existing)
     } catch (e) {
-      fail(message(e, onExpired))
+      fail(message(e))
     } finally {
       wait(false)
     }
@@ -115,7 +113,6 @@ export function Papers({
             set(p)
             edit(undefined)
           }}
-          onExpired={onExpired}
         />
       ) : (
         <section className="m-panel">

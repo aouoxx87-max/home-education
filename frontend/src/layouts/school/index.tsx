@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
-  LogOut,
   NotebookPen,
   PieChart,
   Star,
@@ -31,13 +30,11 @@ const sections = [
 const summary = { id: 'daily-summary', name: '每日总结', icon: PieChart } as const
 
 interface Props {
-  student: Student
-  onLogout: () => void
-  onExpired: () => void
-  error: string
+  student: Student | null | undefined
+  retry: () => void
 }
 
-export function SchoolLayout({ student, onLogout, onExpired, error }: Props) {
+export function SchoolLayout({ student, retry }: Props) {
   const [subject, setSubject] = useState<Subject | null>(subjects[0])
   const [section, setSection] = useState<Section>('mistakes')
   const [profileOpen, setProfileOpen] = useState(false)
@@ -57,6 +54,18 @@ export function SchoolLayout({ student, onLogout, onExpired, error }: Props) {
     window.addEventListener('hashchange', handle)
     return () => window.removeEventListener('hashchange', handle)
   }, [])
+  if (student === undefined)
+    return <main className="loading" role="status">正在进入笑笑错题本…</main>
+  if (!student)
+    return (
+      <main className="loading">
+        <div className="session-error">
+          <p role="alert">暂时无法进入笑笑错题本，请检查网络和浏览器 Cookie 设置后重试。</p>
+          <button className="primary" onClick={retry}>重试</button>
+        </div>
+      </main>
+    )
+
   const mathHome = subject?.id === 'math' && section === 'mistakes'
   const question = mathHome && /^math\/question\/([0-9a-f]{32})$/.exec(route)
   const paper = mathHome && /^math\/paper\/([0-9a-f]{32})$/.exec(route)
@@ -79,7 +88,6 @@ export function SchoolLayout({ student, onLogout, onExpired, error }: Props) {
         <Papers
           key={route}
           id={paper ? paper[1] : undefined}
-          onExpired={onExpired}
           done={(n, e) => {
             Object.assign(memory.current, {
               notice: `新增 ${n} 道历史错题，${e} 道已收录。`,
@@ -104,7 +112,7 @@ export function SchoolLayout({ student, onLogout, onExpired, error }: Props) {
     <div className={mathHome ? 'school math-v1' : 'school'}>
       <header>
         <div className="header-inner">
-          <img className="wordmark" src="/wordmark.svg" alt="星芽学园" />
+          <img className="wordmark" src="/wordmark.svg" alt="笑笑错题本" />
           <nav aria-label="学科与家长总结" className="subjects">
             {subjects.map((item) => {
               const { name, icon: Icon } = item
@@ -132,7 +140,7 @@ export function SchoolLayout({ student, onLogout, onExpired, error }: Props) {
         </div>
       </header>
       {mathHome ? (
-        <History memory={memory.current} onExpired={onExpired} more={setSection} />
+        <History memory={memory.current} more={setSection} />
       ) : subject ? (
         <div className="workspace">
           <aside>
@@ -165,7 +173,6 @@ export function SchoolLayout({ student, onLogout, onExpired, error }: Props) {
                 studentName={student.name}
                 onPractice={() => setSection('mistakes')}
                 onCorrect={() => setTotalToday(countToday())}
-                onExpired={onExpired}
               />
             }
           </main>
@@ -181,12 +188,7 @@ export function SchoolLayout({ student, onLogout, onExpired, error }: Props) {
           <p>
             {student.name} · {student.grade} · 体验账号
           </p>
-          <p className="profile-note">数学错题截图由所有已登录用户共享。历史试卷、错题和作答记录仍按浏览器的试卷库隔离。</p>
-          {error && <p role="alert">{error}</p>}
-          <button className="primary" onClick={onLogout}>
-            <LogOut size={18} />
-            退出登录
-          </button>
+          <p className="profile-note">所有能打开数学上传页的人都可以查看最近上传的三张原图。请先遮挡姓名、学校等个人信息。历史试卷、错题和作答记录仍按浏览器的试卷库隔离。</p>
         </Dialog>
       )}
     </div>

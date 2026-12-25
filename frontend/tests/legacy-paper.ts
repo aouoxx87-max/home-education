@@ -4,7 +4,7 @@ import { expect, type Page } from '@playwright/test'
 // Seed a legacy record only in the offline recognition fixture. The new
 // screenshot UI must never need to submit a paper to reach a saved detail.
 export async function openLegacyPaper(page: Page, file: { name: string; mimeType: string; buffer: Buffer }, mode = 'page') {
-  await expect(page.getByRole('button', {name:'一键体验'})).toHaveCount(0)
+  await expect(page.getByRole('heading', {name:/历史错题|上传错题截图/})).toBeVisible()
   const origin = new URL(page.url()).origin
   const res = await page.request.post(`${origin}/api/subjects/math/papers?mode=${mode}`, {
     multipart: {file, consent:'send-to-ark', requestId:randomUUID()},

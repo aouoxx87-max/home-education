@@ -1,3 +1,4 @@
+import { sessionFetch } from './session'
 import type { Geometry, QuestionDocument } from './math'
 export type Box = [number, number, number, number]
 export type Writing = {
@@ -49,8 +50,7 @@ export const endpoint = '/api/subjects/math/papers'
 export const asset = (id: string, name = 'page.png') => endpoint + '/' + id + '/files/' + name
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(endpoint + path, init)
-  if (response.status === 401) throw new Error('登录过期')
+  const response = await sessionFetch(endpoint + path, init)
   if (!response.ok) {
     const { detail } = await response.json()
     throw new Error(typeof detail === 'string' ? detail : '请检查图片或补全校对内容')
@@ -58,9 +58,8 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json()
 }
 
-export function message(error: unknown, onExpired: () => void) {
-  if (error instanceof Error && error.message === '登录过期') onExpired()
-  return error instanceof Error && !(error instanceof TypeError) ? error.message : '暂时无法连接学园，请重试'
+export function message(error: unknown) {
+  return error instanceof Error && !(error instanceof TypeError) ? error.message : '暂时无法连接笑笑错题本，请重试'
 }
 
 export function pending(paper: Paper) {

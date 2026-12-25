@@ -25,9 +25,8 @@ const cards = (page: Page) => page.locator('.original-grid article')
 const pending = (page: Page) => page.getByRole('img', { name: '待上传截图', exact: true })
 const save = (page: Page) => page.getByRole('button', {name: '上传并保存'})
 
-async function login(page: Page, url = '/') {
+async function openUpload(page: Page, url = '/') {
   await page.goto(url + '#math/upload')
-  await page.getByRole('button', {name: '一键体验'}).click()
   await expect(page.getByRole('heading', {name: '上传错题截图'})).toBeVisible()
 }
 
@@ -72,9 +71,9 @@ test('按钮、拖入和粘贴只预览；无效替换保留，保存写锁与�
     }
     return route.continue()
   })
-  await watchUrls(page); await login(page)
-  await expect(page.getByText('上传后，其他已登录用户也能看到这张截图。')).toBeVisible()
-  await expect(page.getByText(/请先遮挡姓名、学校等个人信息/)).toBeVisible()
+  await watchUrls(page); await openUpload(page)
+  await expect(page.getByText('所有能打开此页面的人都可以查看最近上传的三张原图。')).toBeVisible()
+  await expect(page.locator('.upload p').first()).toHaveText('所有能打开此页面的人都可以查看最近上传的三张原图。请先遮挡姓名、学校等个人信息。')
   await expect(page.getByText('暂无上传记录')).toBeVisible()
   const input = page.getByLabel('错题截图'), file = await png(page)
   await page.route(post, async route => { posts++; await route.continue() })
@@ -134,12 +133,12 @@ test('按钮、拖入和粘贴只预览；无效替换保留，保存写锁与�
   await page.getByRole('link',{name:/返回历史错题/}).click(); await expect.poll(() => urlCount(page)).toBe(0)
 })
 
-test('失败、结果不明与已保存后刷新失败分别处理；仅主动重试，401 释放图片', async ({page}) => {
+test('失败、结果不明与已保存后刷新失败分别处理；仅主动重试，401 自动恢复并保留预览', async ({page}) => {
   let posts = 0, reads = 0
   page.on('request', r => {const p = new URL(r.url()).pathname; if (p === '/math/upload') posts++; if (p.endsWith('/upload/query')) reads++})
   await watchUrls(page)
   await page.route(query, r => r.fulfill({status:500,json:{detail:'查询失败'}}), {times:1})
-  await login(page); await expect(page.getByRole('alert')).toHaveText('最近上传加载失败')
+  await openUpload(page); await expect(page.getByRole('alert')).toHaveText('最近上传加载失败')
   await expect(page.getByText('暂无上传记录')).toHaveCount(0)
   await page.getByLabel('错题截图').setInputFiles(await png(page))
   await page.route(post, r => r.fulfill({status:422,json:{detail:'图片不完整'}}), {times:1})
@@ -156,7 +155,47 @@ test('失败、结果不明与已保存后刷新失败分别处理；仅主动�
   await page.getByLabel('错题截图').setInputFiles(await png(page)); await expect(pending(page)).toBeVisible()
   await page.route(query, r => r.fulfill({status:401,json:{detail:'请重新登录'}}), {times:1})
   await page.getByRole('button',{name:'刷新最近上传'}).click()
-  await expect(page.getByText('登录已过期，请重新登录')).toBeVisible(); expect(await urlCount(page)).toBe(0)
+  await expect.poll(() => reads).toBe(6)
+  await expect(page.getByRole('button',{name:'刷新最近上传'})).toBeEnabled()
+  await expect(pending(page)).toBeVisible()
+  await expect(cards(page)).toHaveCount(1)
+  expect(posts).toBe(3)
+  expect(await urlCount(page)).toBe(2)
+})
+
+test('并发读写的迟到 401 共用一次恢复，保留预览且不重放上传', async ({page}) => {
+  await openUpload(page)
+  await expect(page.getByText('暂无上传记录')).toBeVisible()
+  await page.getByLabel('错题截图').setInputFiles(await png(page))
+  await expect(save(page)).toBeEnabled()
+  await page.request.delete('/api/session')
+  const methods: string[] = []
+  let posts = 0
+  page.on('request', r => {
+    if (r.url().endsWith('/api/session')) methods.push(r.method())
+    if (r.url().endsWith('/math/upload')) posts++
+  })
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let rejected!: () => void
+  const sent = new Promise<void>(resolve => { rejected = resolve })
+  await page.route(post, async route => {
+    const response = await route.fetch()
+    rejected()
+    expect(response.status()).toBe(401)
+    await gate
+    await route.fulfill({response})
+  })
+  await save(page).click()
+  await sent
+  const recovered = page.waitForResponse(r => r.url().endsWith('/math/upload/query') && r.ok())
+  await page.getByRole('button', {name:'刷新最近上传'}).click()
+  await recovered
+  release()
+  await expect(page.getByRole('alert')).toContainText('先刷新最近上传核对')
+  await expect(pending(page)).toBeVisible()
+  expect(posts).toBe(1)
+  expect(methods).toEqual(['GET', 'POST'])
 })
 
 test('保存后忽略迟到的旧查询；仍在弹层中的图延后释放', async ({page}) => {
@@ -175,7 +214,7 @@ test('保存后忽略迟到的旧查询；仍在弹层中的图延后释放', as
       return fetchImpl(...args)
     }
   })
-  await login(page); await expect(page.getByText('正在加载最近上传…')).toBeVisible()
+  await openUpload(page); await expect(page.getByText('正在加载最近上传…')).toBeVisible()
   await page.getByLabel('错题截图').setInputFiles(await png(page)); await save(page).click()
   await expect(cards(page)).toHaveCount(1); await page.evaluate(() => window.releaseFirst!())
   await expect.poll(() => page.evaluate(() => window.staleDone)).toBe(true)
@@ -191,7 +230,7 @@ test('保存后忽略迟到的旧查询；仍在弹层中的图延后释放', as
 })
 
 test('390 窄屏真实放大，横图及长图滚动可达末端', async ({page}) => {
-  await page.setViewportSize({width:390,height:844}); await login(page)
+  await page.setViewportSize({width:390,height:844}); await openUpload(page)
   const input = page.getByLabel('错题截图')
   async function choose(w:number,h:number) {
     const b64 = await page.evaluate(([w,h]) => {
@@ -230,7 +269,7 @@ for (const code of [500, 504]) test(`写后 ${code} 先核对，未写 HTML 和�
       return reply
     }
   }, code)
-  await login(page); await expect(page.getByText('暂无上传记录')).toBeVisible()
+  await openUpload(page); await expect(page.getByText('暂无上传记录')).toBeVisible()
   let posts = 0, reads = 0
   page.on('request',r => {if (r.method()==='POST') posts++; if(r.url().endsWith('/upload/query')) reads++})
   const input = page.getByLabel('错题截图'); await input.setInputFiles(await png(page)); await expect(pending(page)).toBeVisible()
@@ -260,7 +299,7 @@ for (const code of [500, 504]) test(`写后 ${code} 先核对，未写 HTML 和�
 const sample = (kind: string) => execFileSync(resolve('../backend/.venv/bin/python'), ['-I',resolve('../backend/tests/original_samples.py'),kind], {maxBuffer:2 * 1024 * 1024})
 
 test('CMYK 恰 2400 万像素可替换保存，查询原字节一致', async ({page}) => {
-  await login(page); const input = page.getByLabel('错题截图'); let posts = 0
+  await openUpload(page); const input = page.getByLabel('错题截图'); let posts = 0
   page.on('request', r => { if (r.method() === 'POST') posts++ })
   const choose = (kind:string, buffer = sample(kind)) => input.setInputFiles({name:kind+'.jpg',mimeType:'image/jpeg',buffer})
   await choose('baseline'); await expect(pending(page)).toBeVisible()
@@ -285,7 +324,7 @@ test('CMYK 恰 2400 万像素可替换保存，查询原字节一致', async ({p
 })
 
 test('严格 JPEG 校验预算不足不是格式损坏，保留原图且不发送', async ({page}) => {
-  await login(page); const input = page.getByLabel('错题截图'); let posts=0
+  await openUpload(page); const input = page.getByLabel('错题截图'); let posts=0
   page.on('request', r=>{if (r.method()==='POST') posts++})
   await input.setInputFiles({name:'原图.jpg',mimeType:'image/jpeg',buffer:sample('baseline')}); await expect(pending(page)).toBeVisible()
   const src = await pending(page).getAttribute('src')
@@ -306,7 +345,7 @@ test('严格 JPEG 校验预算不足不是格式损坏，保留原图且不发�
 })
 
 for (const kind of ['apng-default', 'text-crc']) test(`PNG 完整性 ${kind} 不影响待传图`, async ({page}) => {
-  await login(page); const input = page.getByLabel('错题截图'); let posts = 0
+  await openUpload(page); const input = page.getByLabel('错题截图'); let posts = 0
   page.on('request',r=>{if(r.method()==='POST') posts++})
   await input.setInputFiles(await png(page)); await expect(pending(page)).toBeVisible()
   const src = await pending(page).getAttribute('src')
@@ -318,7 +357,7 @@ for (const kind of ['apng-default', 'text-crc']) test(`PNG 完整性 ${kind} 不
 })
 
 test('残缺扫描 JPEG 不替换，完整渐进、重启标记、CMYK 及 EXIF 可保存', async ({page}) => {
-  await login(page); const input = page.getByLabel('错题截图')
+  await openUpload(page); const input = page.getByLabel('错题截图')
   await input.setInputFiles(await png(page)); await expect(pending(page)).toBeVisible()
   const src = await pending(page).getAttribute('src'); let posts = 0
   page.on('request', r => {if (r.method() === 'POST') posts++})
@@ -348,7 +387,7 @@ test('刷新清单时同编号同秒仍取当前文件并释放旧弹层', async
     const r = new Response(form)
     await route.fulfill({contentType:r.headers.get('content-type')!, body:Buffer.from(await r.arrayBuffer())})
   })
-  await login(page); const img = cards(page).locator('img')
+  await openUpload(page); const img = cards(page).locator('img')
   const size = () => img.evaluate(async (im:HTMLImageElement) => {await im.decode(); return [im.naturalWidth,im.naturalHeight]})
   await expect.poll(size).toEqual([670,280]); const old = await img.getAttribute('src')
   await page.getByLabel('错题截图').setInputFiles(await png(page)); await expect(pending(page)).toBeVisible()
@@ -363,24 +402,27 @@ test('刷新清单时同编号同秒仍取当前文件并释放旧弹层', async
   await expect(pending(page)).toHaveAttribute('src', local!)
 })
 
-test('不同浏览器会话共享原图，重启后须重新登录且无需旧 Cookie', async ({page, browser, server}) => {
-  await login(page)
+test('不同浏览器会话共享原图，重启后自动恢复且无需旧 Cookie', async ({page, browser, server}) => {
+  await openUpload(page)
   const file = await png(page)
   await page.getByLabel('错题截图').setInputFiles(file); await save(page).click()
   await expect(cards(page)).toHaveCount(1)
   const other = await browser.newPage()
   try {
-    await login(other, server.url + '/')
+    await openUpload(other, server.url + '/')
     await expect(cards(other)).toHaveCount(1)
     const bytes = await cards(other).locator('img').evaluate(async (im: HTMLImageElement) =>
       Array.from(new Uint8Array(await (await fetch(im.src)).arrayBuffer())))
     expect(Buffer.from(bytes)).toEqual(file.buffer)
   } finally { await other.close() }
   await server.restart()
+  const recovered = page.waitForResponse(r => r.url().endsWith('/math/upload/query') && r.ok())
   await page.getByRole('button',{name:'刷新最近上传'}).click()
-  await expect(page.getByText('登录已过期，请重新登录')).toBeVisible()
+  await recovered
+  await expect(cards(page)).toHaveCount(1)
   await page.context().clearCookies()
-  await page.getByRole('button',{name:'一键体验'}).click(); await expect(cards(page)).toHaveCount(1)
+  await page.reload()
+  await expect(cards(page)).toHaveCount(1)
 })
 
 test('Vite 同源代理会话、截图保存与 multipart 回看', async ({page, baseURL}) => {
@@ -391,7 +433,7 @@ test('Vite 同源代理会话、截图保存与 multipart 回看', async ({page,
   try {
     await vite.listen()
     const url = `http://127.0.0.1:${(vite.httpServer!.address() as AddressInfo).port}/`
-    await login(page, url); await expect(page.getByText('暂无上传记录')).toBeVisible()
+    await openUpload(page, url); await expect(page.getByText('暂无上传记录')).toBeVisible()
     const file = await png(page)
     await page.getByLabel('错题截图').setInputFiles(file)
     const response = page.waitForResponse(url + 'math/upload')
@@ -426,7 +468,7 @@ test('近 3×16 MiB 真图在窄屏完整解码、复用及释放，输出本次
       ' for row in range(5): d.text((100,160+row*430),f"{i}.{row+1}   {i*5} + {row*7} = ?",font_size=112,fill="navy")',
       ' im.save(pathlib.Path(sys.argv[1])/f"{i}.png", compress_level=0)',
     ].join('\n'),dir])
-    await watchUrls(page); await page.setViewportSize({width:390,height:844}); await login(page)
+    await watchUrls(page); await page.setViewportSize({width:390,height:844}); await openUpload(page)
     await expect(page.getByText('暂无上传记录')).toBeVisible()
     const baseline = await memory()
     for (let i=1;i<=3;i++) {

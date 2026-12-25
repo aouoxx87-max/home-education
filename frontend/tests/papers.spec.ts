@@ -26,7 +26,6 @@ async function image(page: Page, blank = false) {
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
-  await page.getByText('一键体验').click()
 })
 
 test('模拟方舟、分题预览、草稿恢复与逐题确认', async ({ page }) => {

@@ -1,24 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 450 150" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 550 180" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <title>笑笑错题本</title>
   <defs>
     <linearGradient id="blue" x2="0" y2="1">
       <stop stop-color="#30baff"/><stop offset="1" stop-color="#1470ee"/>
     </linearGradient>
     <linearGradient id="orange" x2="0" y2="1">
-      <stop stop-color="#ffcf29"/><stop offset="1" stop-color="#ff8c11"/>
+      <stop stop-color="#ffbf21"/><stop offset="1" stop-color="#ff8211"/>
     </linearGradient>
-    <path id="xing" transform="translate(17 39) rotate(-7 45 45)" d="M15 2H76V36H15ZM17 19H74 M14 50L3 65M15 55H85M46 48V91M17 73H76M4 92H89"/>
-    <path id="ya" transform="translate(126 35) rotate(3 46 45)" d="M2 12H91M27 2V21M66 2V21 M6 35H86 M66 36V91Q66 95 53 93 M19 39L12 58H91 M56 60Q38 83 8 90"/>
-    <path id="xue" transform="translate(236 38) rotate(-5 44 45)" d="M16 5L22 13 M43 1L48 11 M78 3L69 13 M4 42V28H89V42 M25 46H68L47 63V87Q47 95 31 92 M4 66H90"/>
-    <path id="yuan" transform="translate(347 39) rotate(5 44 45)" d="M4 11Q4 3 12 3H79Q87 3 87 11V83Q87 91 79 91H12Q4 91 4 83Z M30 24H60 M24 43H67 M36 45Q36 61 24 70M55 45V63Q55 71 68 68"/>
-    <path id="sprout" d="M167 34Q148 39 142 16Q165 12 167 34 M169 34Q173 7 198 8Q196 36 169 34"/>
+    <path id="smile" d="M18 2Q13 15 3 24 M15 12H39 M25 13L30 25 M61 2L49 23 M58 12H89 M70 13L77 24 M74 34Q49 40 14 40 M4 57H88 M46 40Q46 80 6 92 M48 58Q60 82 87 92"/>
+    <path id="cuo" d="M16 2L3 27 M12 13H33 M10 34H33 M4 54H35 M21 35V90L36 78 M44 19H89 M55 3V38 M77 3V38 M41 39H92 M49 56H85V91H49Z M50 73H84"/>
+    <path id="ti" d="M8 5H41V33H8Z M10 19H40 M3 47H45 M27 48V80 M28 63H41 M13 59Q11 79 2 89 M11 73Q30 95 94 89 M53 6H93 M74 7L69 24 M55 59V24H90V58 M73 40Q74 67 53 76 M79 65L92 76"/>
+    <path id="ben" d="M6 24H86 M46 2V93 M42 26Q29 56 2 72 M50 26Q65 57 90 70 M25 70H68"/>
+    <g id="name">
+      <use xlink:href="#smile" transform="translate(14 52) rotate(-7 45 45)"/>
+      <use xlink:href="#smile" transform="translate(121 48) rotate(4 45 45)"/>
+    </g>
+    <g id="book">
+      <use xlink:href="#cuo" transform="translate(228 50) rotate(-4 45 45)"/>
+      <use xlink:href="#ti" transform="translate(337 49) rotate(3 45 45)"/>
+      <use xlink:href="#ben" transform="translate(446 52) rotate(-5 45 45)"/>
+    </g>
+    <path id="sprout" d="M165 42Q143 46 138 23Q159 20 165 42 M167 42Q171 15 196 16Q194 44 167 42"/>
   </defs>
-  <g stroke="white" stroke-width="31">
-    <use xlink:href="#xing"/><use xlink:href="#ya"/><use xlink:href="#xue"/><use xlink:href="#yuan"/>
-    <use xlink:href="#sprout" stroke-width="13" fill="white"/>
+  <g stroke="white" stroke-width="27">
+    <use xlink:href="#name"/><use xlink:href="#book"/>
   </g>
-  <g stroke-width="12.5">
-    <use xlink:href="#xing" stroke="url(#blue)"/><use xlink:href="#ya" stroke="url(#blue)"/>
-    <use xlink:href="#xue" stroke="url(#orange)"/><use xlink:href="#yuan" stroke="url(#orange)" stroke-width="12"/>
+  <use xlink:href="#sprout" stroke="white" stroke-width="13" fill="white"/>
+  <g stroke-width="11">
+    <use xlink:href="#name" stroke="url(#blue)"/>
+    <use xlink:href="#book" stroke="url(#orange)" stroke-width="10"/>
     <use xlink:href="#sprout" fill="#72d737" stroke="#51c63c" stroke-width="2"/>
   </g>
 </svg>

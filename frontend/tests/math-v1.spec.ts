@@ -52,7 +52,7 @@ async function synthetic(page: Page) {
   }
 }
 
-test('合成整卷四选二、刷新重启、模拟视觉风筝与五态双尺寸', async ({ page }) => {
+test('合成整卷四选二、刷新重启、模拟视觉风筝与五态双尺寸', async ({ page, browser }) => {
   test.setTimeout(180000)
   const live = false,
     server = await isolatedServer(live)
@@ -79,7 +79,6 @@ test('合成整卷四选二、刷新重启、模拟视觉风筝与五态双尺�
   let ark = 'not-requested'
   try {
     await page.goto(server.url)
-    await page.getByRole('button', { name: '一键体验' }).click()
     await page.getByText('上传第一道错题').click()
     await shot('02-上传试卷')
     await openLegacyPaper(page, await synthetic(page))
@@ -125,9 +124,23 @@ test('合成整卷四选二、刷新重启、模拟视觉风筝与五态双尺�
     await expect(page.locator('.question-card')).toHaveCount(2)
     await server.restart()
     await page.reload()
-    await page.getByRole('button', { name: '一键体验' }).click()
     await expect(page.locator('.question-card')).toHaveCount(2)
+    const other = await browser.newPage()
+    try {
+      await other.goto(server.url + '/#math')
+      await expect(other.getByText('上传第一道错题')).toBeVisible({ timeout: 15_000 })
+      expect((await other.request.get(paperPath)).status()).toBe(404)
+      expect(await (await other.request.get(base + '/papers')).json()).toEqual([])
+      expect((await (await other.request.get(base + '/mistakes')).json()).total).toBe(0)
+    } finally {
+      await other.close()
+    }
+    await page.request.delete(server.url + '/api/session')
+    await page.goto('about:blank')
     await page.goto(paperUrl)
+    await expect(page.getByRole('checkbox')).toHaveCount(4)
+    await page.reload()
+    await expect(page).toHaveURL(paperUrl)
     await expect(page.getByRole('checkbox')).toHaveCount(4)
     await page.getByLabel('选择第 1 题').check()
     await page.getByLabel('选择第 2 题').check()
@@ -155,7 +168,16 @@ test('合成整卷四选二、刷新重启、模拟视觉风筝与五态双尺�
     await page.getByText('核对每块面积').click()
     await page.getByText('回到填空处').click()
     const answer = page.locator('.answer input').first()
+    await page.request.delete(server.url + '/api/session')
+    let attempts = 0
+    page.on('request', r => {
+      if (r.url().endsWith('/attempts') && r.method() === 'POST') attempts++
+    })
     await answer.fill('10.5')
+    await page.getByText('核对答案', { exact: true }).click()
+    await expect(page.getByText(/未自动重试/)).toBeVisible()
+    expect(attempts).toBe(1)
+    await expect(answer).toHaveValue('10.5')
     await page.getByText('核对答案', { exact: true }).click()
     await expect(page.getByText('还差一点，再试一次。')).toBeVisible()
     await answer.fill('21')

@@ -192,7 +192,10 @@ export function Upload() {
     <section className="paper sheet upload" onDragOver={e => { e.preventDefault(); if (!saving) setDragging(true) }}
       onDragLeave={() => setDragging(false)} onDrop={e => { e.preventDefault(); void choose(Array.from(e.dataTransfer.files)) }}>
       <h1>上传错题截图</h1>
-      <p><strong>上传后，其他已登录用户也能看到这张截图。</strong>请先遮挡姓名、学校等个人信息。截图按原样保存，不会进行识别。</p>
+      <div>
+        <p><strong>所有能打开此页面的人都可以查看最近上传的三张原图。</strong>请先遮挡姓名、学校等个人信息。</p>
+        <p>截图按原样保存，不会进行识别。</p>
+      </div>
       <input ref={input} type="file" hidden accept="image/jpeg,image/png" aria-label="错题截图" disabled={saving}
         onChange={e => { void choose(Array.from(e.target.files ?? [])); e.target.value = '' }} />
       <button className={'dropzone' + (dragging ? ' over' : '')} disabled={saving} onClick={() => input.current?.click()}>

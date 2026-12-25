@@ -1,3 +1,5 @@
+import { sessionFetch } from './session'
+
 export const base = '/api/subjects/math'
 export type Node = { kind: 'text' | 'latex'; value: string } | { kind: 'blank'; blankId: string }
 export type DocBlock =
@@ -30,7 +32,7 @@ export type Item = {
 export type Feed = { items: Item[]; total: number; next: number | null; topics: string[] }
 export const img = (id: string) => `${base}/assets/${id}`
 export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(base + path, {
+  const response = await sessionFetch(base + path, {
     signal,
     ...(body
       ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
@@ -41,16 +43,9 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
 }
 
 async function checkResponse(response: Response) {
-  if (response.status === 401) window.dispatchEvent(new Event('math-session-expired'))
   if (!response.ok) {
     const data = await response.json().catch(() => ({}))
-    throw new Error(
-      response.status === 401
-        ? '登录过期'
-        : typeof data.detail === 'string'
-          ? data.detail
-          : '请求未成功，请检查内容后重试',
-    )
+    throw new Error(typeof data.detail === 'string' ? data.detail : '请求未成功，请检查内容后重试')
   }
 }
 
@@ -70,10 +65,9 @@ export async function saveOriginal(file: File, signal: AbortSignal) {
   const unknown = '未收到有效保存回执，请先刷新最近上传核对，避免重复上传。'
   let response: Response
   try {
-    response = await fetch(originals, { method: 'POST', body,
+    response = await sessionFetch(originals, { method: 'POST', body,
       signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]) })
   } catch { throw new Error(unknown) }
-  if (response.status === 401) await checkResponse(response)
   const json = response.headers.get('content-type')?.split(';')[0].trim() === 'application/json'
   const receipt = json ? await response.json().catch(() => null) : null
   // A 5xx can arrive after a committed write. Its text is not proof of rejection.
@@ -84,7 +78,7 @@ export async function saveOriginal(file: File, signal: AbortSignal) {
 }
 
 export async function queryOriginals(signal: AbortSignal): Promise<Original[]> {
-  const response = await fetch(originals + '/query', {
+  const response = await sessionFetch(originals + '/query', {
     signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]), cache: 'no-store',
   })
   await checkResponse(response)

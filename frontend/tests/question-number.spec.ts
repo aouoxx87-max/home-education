@@ -22,7 +22,6 @@ test('离线合成回放：识别、校对、历史与学习共用正文，人�
   }
   const displays: string[]=[]
   await page.goto('/')
-  await page.getByRole('button',{name:'一键体验'}).click()
   await openLegacyPaper(page, {name:'合成整页.png',mimeType:'image/png',buffer:readFileSync(resolve('public/vision-samples/page.png'))})
   const rows=page.locator('.select-row'), row=rows.first()
   await expect(rows).toHaveCount(3)

@@ -12,10 +12,9 @@ interface Props {
   studentName: string
   onPractice: () => void
   onCorrect: () => void
-  onExpired: () => void
 }
 
-export function StudyContent({ subject, section, Page, studentName, onPractice, onCorrect, onExpired }: Props) {
+export function StudyContent({ subject, section, Page, studentName, onPractice, onCorrect }: Props) {
   const [data, setData] = useState<StudyData>()
   const [review, setReview] = useState<Question | null>(null)
   const [failed, setFailed] = useState(false)
@@ -28,14 +27,13 @@ export function StudyContent({ subject, section, Page, studentName, onPractice, 
     fetchStudy(subject, section, solved, signal)
       .then(result => {
         if (signal.aborted) return
-        if (!result) return onExpired()
         setData({ ...result, questions: applyCorrections(subject, result.questions) })
       })
       .catch(() => {
         if (!signal.aborted) setFailed(true)
       })
     return () => controller.abort()
-  }, [subject, section, attempt, onExpired])
+  }, [subject, section, attempt])
 
   function markCorrect(question: Question) {
     saveCorrection(subject, question.id)

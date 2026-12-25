@@ -30,10 +30,9 @@ interface Props {
   paper: Paper
   initial: number
   close: (paper: Paper) => void
-  onExpired: () => void
 }
 
-export function Review({ paper, initial, close, onExpired }: Props) {
+export function Review({ paper, initial, close }: Props) {
   const [latest, setLatest] = useState(paper)
   const [q, edit] = useState(paper.questions[initial])
   const [reviewed, setReviewed] = useState(false)
@@ -71,7 +70,7 @@ export function Review({ paper, initial, close, onExpired }: Props) {
       setReviewed(false)
       edit(data.questions[typeof action === 'number' ? action : q.position])
     } catch (e) {
-      setError(message(e, onExpired))
+      setError(message(e))
     } finally {
       setBusy(false)
     }

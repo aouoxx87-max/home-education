@@ -2,37 +2,24 @@ import { expect, test, type Page } from '@playwright/test'
 
 async function openSchool(page: Page) {
   await page.goto('/')
-  await page.getByRole('button', { name: '一键体验' }).click()
   await expect(page.getByRole('heading', { name: '历史错题' })).toBeVisible()
 }
 
-test('账号校验、登录帮助、刷新和退出', async ({ page }) => {
-  await page.goto('/')
-  const submit = page.getByRole('button', { name: '登录', exact: true })
-  await submit.click()
-  await expect(page.getByRole('alert')).toHaveText('请填写账号和密码')
-  await page.getByText('登录帮助').click()
-  await expect(page.getByRole('dialog')).toContainText('star')
-  await page.keyboard.press('Escape')
-  const account = page.getByLabel('账号', { exact: true })
-  const password = page.getByLabel('密码', { exact: true })
-  await account.fill('star')
-  await password.fill('123')
-  await page.getByRole('button', { name: '显示密码' }).click()
-  await expect(password).toHaveAttribute('type', 'text')
-  await submit.click()
-  await expect(page.getByRole('alert')).toContainText('账号或密码不对')
-  await password.fill('123456')
-  await page.getByLabel('记住账号').check()
-  await submit.click()
-  await expect(page.getByRole('navigation', { name: '学科' })).toBeVisible()
+test('直接进入首页，刷新复用会话并保留个人信息', async ({ page }) => {
+  const methods: string[] = []
+  page.on('request', r => {
+    if (r.url().endsWith('/api/session')) methods.push(r.method())
+  })
+  await openSchool(page)
+  await expect(page.locator('.m-top strong')).toContainText('笑笑错题本')
   await page.reload()
   await page.getByRole('button', { name: '个人信息' }).click()
-  await page.getByRole('button', { name: '退出登录' }).click()
-  await expect(account).toHaveValue('star')
-  await expect(password).toHaveValue('')
-  await page.reload()
-  await expect(submit).toBeVisible()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('小星同学 · 三年级')
+  await expect(dialog).toContainText('最近上传的三张原图')
+  await expect(dialog).toContainText('按浏览器的试卷库隔离')
+  await expect(dialog.getByText(/登录/)).toHaveCount(0)
+  expect(methods).toEqual(['GET', 'POST', 'GET'])
 })
 
 test('语文和英语各栏目加载对应接口和题目', async ({ page }) => {
@@ -103,7 +90,7 @@ test('按知识点筛选，订正后同步到已掌握、今日目标和每日�
   await expect(dialog).toContainText('细长')
 })
 
-test('小屏登录、学科导航和订正弹窗无横向溢出', async ({ page }) => {
+test('小屏学科导航和订正弹窗无横向溢出', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 })
   await openSchool(page)
   await page.getByRole('button', { name: '语文' }).click()
@@ -153,7 +140,7 @@ test('迁移旧订正记录，分科保存同一题号的进度', async ({ page 
   await expect(page.getByText('查看历史错题')).toBeVisible()
 })
 
-test('加载失败可以重试，会话过期后返回登录页', async ({ page }) => {
+test('加载失败可以重试，会话到期后自动回到原学科栏目', async ({ page }) => {
   await openSchool(page)
   await page.route('**/subjects/english/mistakes', (route) => route.fulfill({ status: 503 }), { times: 1 })
   await page.getByRole('button', { name: '英语' }).click()
@@ -161,8 +148,8 @@ test('加载失败可以重试，会话过期后返回登录页', async ({ page 
   await expect(page.getByRole('listitem')).toHaveCount(6)
   await page.context().clearCookies()
   await page.getByRole('button', { name: '近期考试' }).click()
-  await expect(page.getByRole('alert')).toContainText('登录已过期')
-  await expect(page.getByRole('button', { name: '一键体验' })).toBeVisible()
+  await expect(page.getByRole('heading', {name: '近期考试'})).toBeVisible()
+  await expect(page.locator('main summary').first()).toContainText('英语')
 })
 
 test('家长总结与三科同级，按科目汇总当天的订正并可查看详情', async ({ page }) => {
@@ -208,4 +195,20 @@ test('数学不展示预设错题，更多保留练习和考试记录', async ({
   }
   await expect(page.getByText('上传第一道错题')).toBeVisible()
   await expect(page.getByRole('complementary')).toHaveCount(0)
+})
+
+test('桌面三科与家长总结统一品牌，保留原导航', async ({ page }) => {
+  await page.setViewportSize({ width: 1360, height: 900 })
+  await openSchool(page)
+  const nav = page.getByRole('navigation', { name: '学科与家长总结' })
+  for (const name of ['数学', '语文', '英语', '家长总结']) {
+    const tab = nav.getByRole('button', { name, exact: true })
+    await tab.click()
+    await expect(tab).toHaveAttribute('aria-current', 'true')
+    await expect(page.getByRole('heading', { name: name === '家长总结' ? name : '历史错题' })).toBeVisible()
+    await expect(page).toHaveTitle('笑笑错题本')
+    await expect(page.getByRole('img', { name: '笑笑错题本' })).toBeInViewport()
+    await expect(page.locator('body')).not.toContainText(/星芽|学园|登录/)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1360)
+  }
 })
