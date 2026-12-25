@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import json
 import socket
 import sqlite3
@@ -6,17 +8,22 @@ from contextlib import contextmanager
 from email import policy
 from email.parser import BytesParser
 from io import BytesIO
-from threading import Barrier, Thread
-from unittest.mock import Mock
+from threading import Barrier, Thread, get_ident
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from fastapi.testclient import TestClient
+from openai import APITimeoutError, OpenAIError
 from PIL import Image
 from starlette.datastructures import FormData
 from starlette.formparsers import MultiPartException
 
 from app.main import app, create_app
+from app.upload_module import llm_identifucation as llm
 from app.upload_module import upload_dao, upload_service
+from app.upload_module.identification_system_prompt import system_prompt
+from app.upload_module.llm_identifucation import IMAGE_PATH
 from app.upload_module.upload_dao import database
 
 ORIGIN = "http://127.0.0.1:18765"
@@ -35,6 +42,7 @@ def local_client(application=app, host="127.0.0.1"):
 
 URL = "/upload"
 QUERY = URL + "/query"
+IDENTIFY = "/picture/identifucation"
 
 
 @pytest.fixture(autouse=True)
@@ -50,6 +58,9 @@ def offline(monkeypatch, tmp_path):
         monkeypatch.setattr(module, name, forbidden)
     monkeypatch.setenv("XINGYA_VISION_DIR", str(tmp_path))
     monkeypatch.delenv("XINGYA_VITE_PORT", raising=False)
+    monkeypatch.setattr(llm, "os", SimpleNamespace(getenv=forbidden))
+    monkeypatch.setattr(llm, "IMAGE_PATH", SimpleNamespace(read_bytes=forbidden))
+    monkeypatch.setattr(llm, "OpenAI", forbidden)
 
 
 def pic(fmt="PNG", color="red", **opts):
@@ -111,7 +122,11 @@ def test_routes_and_retired_paths(tmp_path, static):
         dist.mkdir()
         (dist / "index.html").write_text("<html>test</html>")
     application = create_app(dist)
-    expected = [(URL, {"POST"}, "save_upload"), (QUERY, {"GET"}, "query_recent")]
+    expected = [
+        (URL, {"POST"}, "save_upload"),
+        (QUERY, {"GET"}, "query_recent"),
+        (IDENTIFY, {"GET"}, "identify_picture"),
+    ]
     if static:
         expected.append(("", None, "frontend"))
     assert [
@@ -121,10 +136,14 @@ def test_routes_and_retired_paths(tmp_path, static):
     assert {path: set(ops) for path, ops in paths.items()} == {
         URL: {"post"},
         QUERY: {"get"},
+        IDENTIFY: {"get"},
     }
+    assert "requestBody" not in paths[IDENTIFY]["get"]
+    assert set(paths[IDENTIFY]["get"]["responses"]["200"]["content"]) == {"text/plain"}
     for path, method, operation_id, status in [
         (URL, "post", "save_upload_upload_post", "201"),
         (QUERY, "get", "query_recent_upload_query_get", "200"),
+        (IDENTIFY, "get", "identify_picture_picture_identifucation_get", "200"),
     ]:
         op = paths[path][method]
         assert op["operationId"] == operation_id
@@ -151,6 +170,12 @@ retired = """POST /math/upload
 GET /math/upload/query
 POST /upload/
 GET /upload/query/
+GET /picture/identifucation/
+GET /picture/identification
+GET /upload/picture/identifucation
+POST /picture/identifucation
+HEAD /picture/identifucation
+OPTIONS /picture/identifucation
 GET /docs
 GET /redoc
 GET /openapi.json
@@ -216,12 +241,14 @@ def test_rejected_sources(bad, monkeypatch):
             )
             checked(c.post(URL, headers=bad), 403)
             checked(c.get(QUERY, headers=bad), 403)
+            checked(c.get(IDENTIFY, headers=bad), 403)
         assert recent(c) == ([], [])
 
 
 def test_browser_boundary():
     with local_client(host="192.0.2.1") as c:
         checked(c.get(QUERY, headers={"X-Forwarded-For": "127.0.0.1"}), 403)
+        checked(c.get(IDENTIFY, headers={"X-Forwarded-For": "127.0.0.1"}), 403)
         save(c, pic(), 403)
     with local_client() as c:
         del c.headers["origin"]
@@ -229,6 +256,7 @@ def test_browser_boundary():
         save(c, pic(), 403)
         del c.headers["x-xiaoxiao-request"]
         checked(c.get(QUERY), 403)
+        checked(c.get(IDENTIFY), 403)
         c.headers["Origin"] = ORIGIN
         save(c, pic(), 403)
         c.headers["Origin"] = "https://example.org"
@@ -547,3 +575,157 @@ def test_private_storage_never_served(tmp_path, monkeypatch):
     monkeypatch.setenv("XINGYA_VISION_DIR", str(tmp_path / "private"))
     with pytest.raises(RuntimeError, match="静态资源"):
         create_app(tmp_path)
+
+
+@pytest.fixture
+def recognition(monkeypatch):
+    assert str(IMAGE_PATH) == "/Users/bytedance/Desktop/应用题.png"
+    fake = MagicMock()
+    fake.getenv.return_value = "synthetic-key"
+    fake.read_bytes.return_value = pic()
+    fake.client = fake.OpenAI.return_value.__enter__.return_value
+    monkeypatch.setattr(llm, "os", fake)
+    monkeypatch.setattr(llm, "IMAGE_PATH", fake)
+    monkeypatch.setattr(llm, "OpenAI", fake.OpenAI)
+    monkeypatch.setattr(llm, "DefaultHttpxClient", fake.transport)
+    return fake
+
+
+def test_identification_rejected_before_io(recognition):
+    with local_client() as c:
+        for header, value in [
+            ("Purpose", "prefetch"),
+            ("Sec-Purpose", "prefetch;prerender"),
+            ("X-Moz", "prefetch"),
+            ("X-Purpose", "preview"),
+            ("X-Middleware-Prefetch", "1"),
+            ("Sec-Fetch-Mode", "navigate"),
+        ]:
+            checked(c.get(IDENTIFY, headers={header: value}), 403)
+        checked(c.get(IDENTIFY + "?model=other&path=x&text=y"), 400)
+        checked(c.request("GET", IDENTIFY, content=b"not allowed"), 400)
+        checked(c.get(IDENTIFY, headers={"Origin": "null"}), 403)
+        checked(c.get(IDENTIFY, headers={"Host": "example.org:18765"}), 403)
+        checked(c.get(IDENTIFY, headers=[("X-Xiaoxiao-Request", "1")] * 2), 403)
+        checked(c.get(IDENTIFY, headers=[("Origin", ORIGIN)] * 2), 403)
+        del c.headers["x-xiaoxiao-request"]
+        checked(c.get(IDENTIFY), 403)
+    recognition.getenv.assert_not_called()
+    recognition.read_bytes.assert_not_called()
+    recognition.transport.assert_not_called()
+    recognition.OpenAI.assert_not_called()
+
+
+@pytest.mark.parametrize("origin", [True, False])
+def test_identification_text_and_messages(recognition, origin):
+    output = "  \n<答案>地球\\frac{1}{2}</答案>\r\n\t "
+    with local_client() as c:
+        loop_thread = c.portal.call(get_ident)
+
+        def respond(**kwargs):
+            assert get_ident() != loop_thread
+            return SimpleNamespace(status="completed", output_text=output)
+
+        recognition.client.responses.create.side_effect = respond
+        if not origin:
+            del c.headers["origin"]
+        headers = {"Referer": ORIGIN + "/", "Sec-Fetch-Site": "same-origin"}
+        response = checked(c.get(IDENTIFY, headers=headers), 200)
+        assert recent(c) == ([], [])
+
+    assert response.headers["content-type"] == "text/plain; charset=utf-8"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.content == output.encode("utf-8")
+    recognition.getenv.assert_called_once_with("SEED_API_KEY")
+    recognition.read_bytes.assert_called_once_with()
+    recognition.transport.assert_called_once_with(follow_redirects=False)
+    recognition.OpenAI.assert_called_once_with(
+        api_key="synthetic-key",
+        base_url="https://ark.cn-beijing.volces.com/api/v3",
+        timeout=60.0,
+        max_retries=0,
+        http_client=recognition.transport.return_value,
+    )
+    recognition.OpenAI.return_value.__exit__.assert_called_once()
+    assert hashlib.sha256(system_prompt.encode()).hexdigest() == (
+        "c9e58566a327d1cd1ba7c570773df26cf21f3612026c9d74f74b004707eba2f7"
+    )
+    image = base64.b64encode(pic()).decode("utf-8")
+    recognition.client.responses.create.assert_called_once_with(
+        model="ep-20260810212613-7jpn6",
+        input=[
+            {"role": "system", "content": system_prompt},
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "input_image",
+                        "image_url": f"data:image/png;base64,{image}",
+                    },
+                    {
+                        "type": "input_text",
+                        "text": "根据图片，表格中列出了多少颗行星，地球位于哪一行？",
+                    },
+                ],
+            },
+        ],
+    )
+
+
+@pytest.mark.parametrize("key", [None, "", "   "])
+def test_identification_missing_key(recognition, key):
+    recognition.getenv.return_value = key
+    with local_client() as c:
+        response = checked(c.get(IDENTIFY), 503)
+    assert response.json() == {"detail": "未配置识别服务密钥"}
+    recognition.read_bytes.assert_not_called()
+    recognition.OpenAI.assert_not_called()
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError, PermissionError, None])
+def test_identification_unreadable_picture(recognition, error, caplog):
+    if error:
+        recognition.read_bytes.side_effect = error(
+            "/Users/bytedance/Desktop/应用题.png"
+        )
+    else:
+        recognition.read_bytes.return_value = b""
+    with local_client() as c:
+        response = checked(c.get(IDENTIFY), 500)
+    assert "/Users/" not in response.text + caplog.text
+    recognition.OpenAI.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "result, status",
+    [
+        (APITimeoutError(request=Mock()), 504),
+        (TimeoutError("private upstream details"), 504),
+        (OpenAIError("synthetic-key"), 502),
+        (RuntimeError("private upstream details"), 502),
+        (ValueError("private upstream details"), 502),
+        (None, 502),
+        (SimpleNamespace(output_text=""), 502),
+        (SimpleNamespace(output_text=" \n\t"), 502),
+        (SimpleNamespace(output_text=123), 502),
+        (SimpleNamespace(status="incomplete", output_text="partial"), 502),
+    ],
+)
+def test_identification_upstream_failure(recognition, result, status, caplog):
+    create = recognition.client.responses.create
+    if isinstance(result, Exception):
+        create.side_effect = result
+    else:
+        create.return_value = result
+    with local_client() as c:
+        response = checked(c.get(IDENTIFY), status)
+    create.assert_called_once()
+    recognition.OpenAI.return_value.__exit__.assert_called_once()
+    for secret in [
+        "synthetic-key",
+        "private upstream details",
+        "partial",
+        "/Users/",
+        base64.b64encode(pic()).decode(),
+    ]:
+        assert secret not in response.text + caplog.text

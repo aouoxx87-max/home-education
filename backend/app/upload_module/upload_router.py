@@ -1,10 +1,11 @@
 import sqlite3
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.routing import APIRoute
+from starlette.concurrency import run_in_threadpool
 
-from . import upload_service
+from . import llm_identifucation, upload_service
 
 
 class UploadRoute(APIRoute):
@@ -36,15 +37,36 @@ def same_origin(request: Request) -> bool:
     )
 
 
-router = APIRouter(prefix="/upload", route_class=UploadRoute)
+router = APIRouter(route_class=UploadRoute)
 
 
-@router.post("", status_code=201)
+@router.post("/upload", status_code=201)
 async def save_upload(request: Request):
     return await upload_service.save_upload(request.headers, request.stream())
 
 
-@router.get("/query", response_class=StreamingResponse)
+@router.get("/upload/query", response_class=StreamingResponse)
 def query_recent():
     media_type, body = upload_service.query_recent()
     return StreamingResponse(body, media_type=media_type)
+
+
+@router.get("/picture/identifucation", response_class=PlainTextResponse)
+async def identify_picture(request: Request) -> PlainTextResponse:
+    await validate_identification_request(request)
+    text = await run_in_threadpool(llm_identifucation.identify_picture)
+    return PlainTextResponse(text, headers={"X-Content-Type-Options": "nosniff"})
+
+
+async def validate_identification_request(request: Request) -> None:
+    # 该 GET 会产生费用，拒绝浏览器的推测加载和页面导航。
+    hints = ("sec-purpose", "purpose", "x-purpose", "x-moz", "x-middleware-prefetch")
+    if any(
+        name in request.headers for name in hints
+    ) or "navigate" in request.headers.getlist("sec-fetch-mode"):
+        raise upload_service.UploadError(403, "不允许预加载或导航触发识别")
+    if request.scope["query_string"]:
+        raise upload_service.UploadError(400, "识别请求不接受查询参数")
+    async for chunk in request.stream():
+        if chunk:
+            raise upload_service.UploadError(400, "识别请求不接受请求体")

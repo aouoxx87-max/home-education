@@ -8,7 +8,7 @@
 
 ## 本机运行
 
-需要 Node.js 22.12+（22.x）、npm、uv 和 Python 3.11+。在项目根目录运行 `./start.sh`，按终端提示打开本机地址。脚本按锁文件安装依赖、构建前端，用 Uvicorn 在 `127.0.0.1` 提供静态文件和两个接口。默认地址为 `http://ark-vision.localhost:8523/`，沿用 `.vision-private/preview/vision.sqlite3`，端口占用时退出。可用 `ARK_PREVIEW_PORT` 和 `XINGYA_VISION_DIR` 分别指定端口和私有目录。临时验证请同时使用空闲端口和独立目录。
+需要 Node.js 22.12+（22.x）、npm、uv 和 Python 3.11+。在项目根目录运行 `./start.sh`，按终端提示打开本机地址。脚本按锁文件安装依赖、构建前端，用 Uvicorn 在 `127.0.0.1` 提供静态文件和三个接口。默认地址为 `http://ark-vision.localhost:8523/`，沿用 `.vision-private/preview/vision.sqlite3`，端口占用时退出。可用 `ARK_PREVIEW_PORT` 和 `XINGYA_VISION_DIR` 分别指定端口和私有目录。临时验证请同时使用空闲端口和独立目录。
 
 ```sh
 ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
@@ -18,14 +18,17 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 
 ## 请求边界
 
-只使用回环监听及 `--no-proxy-headers`。Host 必须是实际监听端口上的 `127.0.0.1`、`localhost`、`ark-vision.localhost` 或 `[::1]`。两个请求均需 `X-Xiaoxiao-Request: 1`。POST 必须带同源 Origin，GET 可省略，提供时须与协议、主机和端口完全一致。Sec-Fetch-Site 如存在必须为 same-origin。Referer 如存在须同源。不开 CORS，不支持跨站预检，不使用 Cookie 或会话。前端不携带凭据、不跟随重定向、不自动重发。以上措施限制浏览器跨站访问，无法防范能直接访问本机服务或文件的恶意进程。
+只使用回环监听及 `--no-proxy-headers`。Host 必须是实际监听端口上的 `127.0.0.1`、`localhost`、`ark-vision.localhost` 或 `[::1]`。三个接口均需 `X-Xiaoxiao-Request: 1`。POST 必须带同源 Origin，GET 可省略，提供时须与协议、主机和端口完全一致。Sec-Fetch-Site 如存在必须为 same-origin。Referer 如存在须同源。不开 CORS，不支持跨站预检，不使用 Cookie 或会话。前端不携带凭据、不跟随重定向、不自动重发。以上措施限制浏览器跨站访问，无法防范能直接访问本机服务或文件的恶意进程。
 
 | 请求 | 输入 | 成功响应 |
 | --- | --- | --- |
 | POST `/upload` | multipart/form-data，唯一文件字段 `image`，单帧 JPEG 或 PNG，最多 16 MiB、2400 万像素，含表单开销总限 16 MiB + 64 KiB | 201 JSON，正整数 `question_id` 和 UTC 秒级 `create_time`（以 Z 结尾） |
 | GET `/upload/query` | 无业务参数 | 200 multipart/form-data，文本 `items` 是 JSON 数组，每项含上述两字段和 `image`，对应名为 `image_<编号>` 的文件分段。空库为 `[]` |
+| GET `/picture/identifucation` | 无查询参数、无请求体 | 200 `text/plain; charset=utf-8`，原样返回模型输出 |
 
-按 `create_time DESC, question_id DESC LIMIT 3` 读取。成功和错误均使用 `Cache-Control: private, no-store`。错误返回 `detail`，来源拒绝 403，过大 413，格式不支持 415，内容或表单无效 422，存储故障 500。无旧路径别名或重定向。OpenAPI 可在进程内通过 `app.openapi()` 检查，未开放在线文档。
+**识别接口会将固定的桌面文件「应用题.png」发往火山方舟，可能产生费用。** 仅在明确调用并通过访问校验后读取 `SEED_API_KEY` 和图片。打开页面、上传和查询均不会触发识别。该接口拒绝预加载和页面导航（403），拒绝查询参数或非空请求体（400）。密钥缺失返回 503，图片不可读或为空返回 500，上游失败、未完成或无有效文本返回 502，超时返回 504。SDK 超时设置为 60 秒，禁用自动重试与重定向。超时不代表上游未计费，请勿自动重发。
+
+上传查询按 `create_time DESC, question_id DESC LIMIT 3` 读取。成功和错误均使用 `Cache-Control: private, no-store`。错误返回 `detail`，来源拒绝 403，过大 413，格式不支持 415，内容或表单无效 422，存储故障 500。无旧路径别名或重定向。OpenAPI 可在进程内通过 `app.openapi()` 检查，未开放在线文档。
 
 ## 开发与回归
 
