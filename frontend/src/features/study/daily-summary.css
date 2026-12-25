@@ -1,8 +1,0 @@
-.summary h2 { display: flex; align-items: center; }
-.summary h2 { font-size: 18px; gap: 10px; height: 70px; border-bottom: 1px solid var(--line); }
-.summary h2 svg { color: var(--primary); }
-.empty img { width: 80px; margin: 0 auto 14px; }
-.empty .action { margin-top: 20px; }
-@media (max-width: 640px) {
-  .summary h2 { font-size: 16px; height: 58px; }
-}

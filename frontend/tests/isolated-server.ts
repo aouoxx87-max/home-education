@@ -6,24 +6,22 @@ import { resolve, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 // Uvicorn selects a free loopback port; restart only the child we created.
-export async function isolatedServer(live: boolean) {
-  const dir = mkdtempSync(join(tmpdir(), 'xingya-ark-vision-')),
+export async function isolatedServer() {
+  const dir = mkdtempSync(join(tmpdir(), 'xiaoxiao-upload-')),
     backend = resolve('../backend')
   let child: ChildProcess | undefined,
     port = 0
-  async function start() {
+  async function start(vitePort?: number) {
     child = spawn(
       resolve(backend, '.venv/bin/python'),
-      ['-m', 'uvicorn', ...(live ? ['app.main:app'] : ['--app-dir','tests','browser_fixture:app']), '--host', '127.0.0.1', '--port', String(port)],
+      ['-m', 'uvicorn', 'app.main:app', '--no-proxy-headers', '--host', '127.0.0.1', '--port', String(port)],
       {
         cwd: backend,
         stdio: ['ignore', 'ignore', 'pipe'],
         env: {
           ...process.env,
-          ...(!live ? { SEED_API_KEY: '' } : {}),
+          XINGYA_VITE_PORT: vitePort ? String(vitePort) : '',
           XINGYA_VISION_DIR: dir,
-          XINGYA_SESSION_COOKIE: 'v1_test_session',
-          XINGYA_LIBRARY_COOKIE: 'v1_test_library',
         },
       },
     )
@@ -51,9 +49,9 @@ export async function isolatedServer(live: boolean) {
     url: `http://127.0.0.1:${port}`,
     stop,
     dir,
-    restart: async () => {
+    restart: async (vitePort?: number) => {
       await stop()
-      await start()
+      await start(vitePort)
     },
   }
 }

@@ -1,14 +1,14 @@
 # 方舟视觉试卷验收 · 2026-12-23
 
+> 历史版本存档（独立上传菜单上线前）。下文的旧界面、识别流程、地址、命令及测试结果仅供追溯。当前仅支持共享原图保存与回看，见[使用与验收说明](../../../README.md)。
+
 **第 22 题在经目检的反馈截图裁片上，首次真实识别即得到 1 道题、1 张共享原像素梯形图和 2 个有序子题。没有原卷，不能据此宣称原卷或整套历史卷通过。** 本次同图旧基线也没有复现用户反馈的漏图；两者的结构化子题和耗时有明显差别。
 
 题干重复题号的后续修复见[离线复测与四处修前/修后截图](number-display/README.md)。下表保留当时的原始识别观测，不用后续展示结果替换。
 
-## 试用
+## 现行入口
 
-[本机独立预览](http://ark-vision.localhost:8523/) · [纯合成整页（PNG）](http://ark-vision.localhost:8523/vision-samples/page.png) · [纯合成单题（PNG，横向文字，需旋转一次）](http://ark-vision.localhost:8523/vision-samples/single-turn-right.png)。仅本机浏览器可打开。下载一张 → 一键体验 → 数学「上传错题」→ 选「一页试卷」或「一道题」，预览（单题点一次顺时针旋转）→ 确认无个人信息后点「开始识别」→ 对照题框、配图与顺序，勾选后加入历史。删除、返回、刷新不外发。重试会重新展示本次图片与外发提示。
-
-预览进程独立、绑定 127.0.0.1:8523，主机名 `ark-vision.localhost`，Cookie `ark_vision_8523_session` / `ark_vision_8523_library`，工作区私有目录 `.vision-private/preview/` 存 `vision.sqlite3` 和定向图片；交付预览与验收数据分开。从分支根目录 `./start.sh` 可重新启动，已占用的端口会报错而非接管。不要与旧库共享目录。新路径无 OpenCV/RapidOCR 依赖。
+进入首页或 `#upload`，选择、拖入或粘贴一张截图，确认后点击「上传并保存」。旧书签 `#math/upload` 仍可打开页面。仅调用 `POST /upload` 和 `GET /upload/query`。所有本机使用者共享最近三张原图，上传前请先遮挡个人信息。下方是 2026-12-23 的识别验收记录。
 
 ## 首次自动结果：真实调用，不是模拟
 
@@ -31,7 +31,7 @@
 
 **本机私有截图**（相对工作区根目录，不随 Git 分发）：[旧基线](../../../.vision-private/evidence/feedback-baseline.png) · [方舟自动](../../../.vision-private/evidence/feedback-automatic.png) · [人工调框后](../../../.vision-private/evidence/feedback-adjusted.png) · [重启后单题详情](../../../.vision-private/evidence/feedback-restart.png)。授权输入裁片也仅存在本机 `.vision-private/feedback-paper.png`。这些截图不可作为公开样张。
 
-**可分发的合成工件**：[整页原样张](../../../frontend/public/vision-samples/page.png) / [自动题框和裁图](page-automatic.png) / [分数与三个选项](page-options.png)；[旋转单题原样张](../../../frontend/public/vision-samples/single-turn-right.png) / [自动](single-automatic.png) / [人工去除重复题号](single-adjusted.png)。
+**可分发的合成工件**：[整页原样张](vision-samples/page.png) / [自动题框和裁图](page-automatic.png) / [分数与三个选项](page-options.png)；[旋转单题原样张](vision-samples/single-turn-right.png) / [自动](single-automatic.png) / [人工去除重复题号](single-adjusted.png)。
 
 ## 独立回归（模拟与真实分开）
 

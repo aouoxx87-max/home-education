@@ -1,0 +1,549 @@
+import json
+import socket
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from email import policy
+from email.parser import BytesParser
+from io import BytesIO
+from threading import Barrier, Thread
+from unittest.mock import Mock
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+from starlette.datastructures import FormData
+from starlette.formparsers import MultiPartException
+
+from app.main import app, create_app
+from app.upload_module import upload_dao, upload_service
+from app.upload_module.upload_dao import database
+
+ORIGIN = "http://127.0.0.1:18765"
+HEADERS = {"X-Xiaoxiao-Request": "1", "Origin": ORIGIN}
+
+
+def local_client(application=app, host="127.0.0.1"):
+    return TestClient(
+        application,
+        base_url=ORIGIN,
+        headers=HEADERS,
+        follow_redirects=False,
+        client=(host, 41981),
+    )
+
+
+URL = "/upload"
+QUERY = URL + "/query"
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch, tmp_path):
+    def forbidden(*args, **kwargs):
+        pytest.fail("original uploads must not start recognition, tasks or network I/O")
+
+    for module, name in [
+        (socket.socket, "connect"),
+        (socket.socket, "connect_ex"),
+        (ThreadPoolExecutor, "submit"),
+    ]:
+        monkeypatch.setattr(module, name, forbidden)
+    monkeypatch.setenv("XINGYA_VISION_DIR", str(tmp_path))
+    monkeypatch.delenv("XINGYA_VITE_PORT", raising=False)
+
+
+def pic(fmt="PNG", color="red", **opts):
+    out = BytesIO()
+    with Image.new("RGB" if fmt == "JPEG" else "RGBA", (8, 200), color) as im:
+        im.save(out, fmt, **opts)
+    return out.getvalue()
+
+
+def checked(r, status):
+    assert "set-cookie" not in r.headers
+    assert "access-control-allow-origin" not in r.headers
+    assert r.status_code == status, r.content[:200]
+    assert r.headers["cache-control"] == "private, no-store"
+    if status >= 400:
+        assert isinstance(r.json()["detail"], str)
+    return r
+
+
+def save(c, data, status=201):
+    # File name and reported type are not authoritative.
+    return checked(
+        c.post(URL, files={"image": ("ignored.xyz", data, "text/plain")}), status
+    )
+
+
+def recent(c):
+    r = checked(c.get(QUERY), 200)
+    msg = BytesParser(policy=policy.default).parsebytes(
+        b"Content-Type: " + r.headers["content-type"].encode() + b"\r\n\r\n" + r.content
+    )
+    assert msg.get_content_type() == "multipart/form-data"
+    manifest, *parts = list(msg.iter_parts())
+    assert manifest.get_param("name", header="content-disposition") == "items"
+    assert manifest.get_filename() is None
+    items = json.loads(manifest.get_payload(decode=True))
+    assert len(parts) == len(items) <= 3
+    blobs = []
+    for item, part in zip(items, parts, strict=True):
+        assert (
+            item["image"]
+            == f"image_{item['question_id']}"
+            == part.get_param("name", header="content-disposition")
+        )
+        assert item["create_time"].endswith("Z") and "T" in item["create_time"]
+        blobs.append(part.get_payload(decode=True))
+        ext = "png" if blobs[-1].startswith(upload_service.PNG) else "jpg"
+        assert part.get_filename() == f"{item['image']}.{ext}"
+        assert part.get_content_type() == (
+            "image/png" if blobs[-1].startswith(upload_service.PNG) else "image/jpeg"
+        )
+    return items, blobs
+
+
+@pytest.mark.parametrize("static", [False, True])
+def test_routes_and_retired_paths(tmp_path, static):
+    dist = tmp_path / "dist"
+    if static:
+        dist.mkdir()
+        (dist / "index.html").write_text("<html>test</html>")
+    application = create_app(dist)
+    expected = [(URL, {"POST"}, "save_upload"), (QUERY, {"GET"}, "query_recent")]
+    if static:
+        expected.append(("", None, "frontend"))
+    assert [
+        (r.path, getattr(r, "methods", None), r.name) for r in application.routes
+    ] == expected
+    paths = application.openapi()["paths"]
+    assert {path: set(ops) for path, ops in paths.items()} == {
+        URL: {"post"},
+        QUERY: {"get"},
+    }
+    for path, method, operation_id, status in [
+        (URL, "post", "save_upload_upload_post", "201"),
+        (QUERY, "get", "query_recent_upload_query_get", "200"),
+    ]:
+        op = paths[path][method]
+        assert op["operationId"] == operation_id
+        assert not op.get("parameters")
+        assert set(op["responses"]) == {status}
+
+    with local_client(application) as c:
+        assert c.get("/").status_code == (200 if static else 404)
+        for operation in retired:
+            method, path = operation.split()
+            reply = c.request(
+                method,
+                path,
+                files={"image": ("a.png", pic())} if method == "POST" else None,
+            )
+            assert reply.status_code in (404, 405), operation
+            assert "location" not in reply.headers
+            assert "set-cookie" not in reply.headers
+        assert recent(c) == ([], [])
+        assert save(c, pic()).json()["question_id"] == 1
+
+
+retired = """POST /math/upload
+GET /math/upload/query
+POST /upload/
+GET /upload/query/
+GET /docs
+GET /redoc
+GET /openapi.json
+GET /vision.sqlite3
+POST /api/session
+GET /api/session
+DELETE /api/session
+POST /api/subjects/math/papers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/mistakes
+GET /api/subjects/math/mistakes
+GET /api/subjects/math/questions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GET /api/subjects/math/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+POST /api/subjects/math/questions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/attempts
+GET /api/subjects/math/questions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/explanation
+GET /api/subjects/math/questions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/last-attempt
+GET /api/subjects/math/practice
+GET /api/subjects/math/exams
+GET /api/subjects/math/daily-summary
+GET /api/subjects/math/papers
+POST /api/subjects/math/papers
+GET /api/subjects/math/papers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+POST /api/subjects/math/papers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/retry
+GET /api/subjects/math/papers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/files/page.png
+PUT /api/subjects/math/papers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/questions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+POST /api/subjects/math/papers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/questions
+POST /api/subjects/math/papers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/order
+POST /api/subjects/math/questions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/similar
+GET /api/subjects/math/similar/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GET /api/subjects/chinese/mistakes
+GET /api/subjects/chinese/practice
+GET /api/subjects/chinese/exams
+GET /api/subjects/chinese/daily-summary
+GET /api/subjects/english/mistakes
+GET /api/subjects/english/practice
+GET /api/subjects/english/exams
+GET /api/subjects/english/daily-summary""".splitlines()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"Host": "evil.localhost:18765"},
+        {"Host": "127.0.0.1:5173", "Origin": "http://127.0.0.1:5173"},
+        {"Host": "example.org:18765", "X-Forwarded-Host": "127.0.0.1:18765"},
+        {"Origin": "null"},
+        {"Origin": "http://127.0.0.1:18766"},
+        {"Origin": "https://127.0.0.1:18765"},
+        {"Origin": "http://localhost:18765"},
+        {"Origin": "https://example.org"},
+        {"Sec-Fetch-Site": "same-site"},
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Referer": "http://127.0.0.1:18765.evil.test/"},
+        {"X-Xiaoxiao-Request": "0"},
+    ],
+)
+def test_rejected_sources(bad, monkeypatch):
+    with local_client() as c:
+        with monkeypatch.context() as scoped:
+            scoped.setattr(
+                upload_service, "query_recent", Mock(side_effect=AssertionError)
+            )
+            scoped.setattr(
+                upload_service, "save_upload", Mock(side_effect=AssertionError)
+            )
+            checked(c.post(URL, headers=bad), 403)
+            checked(c.get(QUERY, headers=bad), 403)
+        assert recent(c) == ([], [])
+
+
+def test_browser_boundary():
+    with local_client(host="192.0.2.1") as c:
+        checked(c.get(QUERY, headers={"X-Forwarded-For": "127.0.0.1"}), 403)
+        save(c, pic(), 403)
+    with local_client() as c:
+        del c.headers["origin"]
+        assert recent(c) == ([], [])
+        save(c, pic(), 403)
+        del c.headers["x-xiaoxiao-request"]
+        checked(c.get(QUERY), 403)
+        c.headers["Origin"] = ORIGIN
+        save(c, pic(), 403)
+        c.headers["Origin"] = "https://example.org"
+        save(c, pic(), 403)
+        checked(c.get(QUERY), 403)
+        r = c.options(
+            URL,
+            headers={
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "X-Xiaoxiao-Request",
+            },
+        )
+        assert r.status_code in (403, 405)
+        assert "access-control-allow-origin" not in r.headers
+        assert r.headers["cache-control"] == "private, no-store"
+    with local_client() as a, local_client() as b:
+        assert recent(a) == ([], [])
+        a.headers.update(
+            {
+                "Origin": "http://ark-vision.localhost:18765",
+                "Host": "ark-vision.localhost:18765",
+                "Sec-Fetch-Site": "same-origin",
+            }
+        )
+        save(a, pic())
+        assert recent(b)[1] == [pic()]
+        assert not a.cookies and not b.cookies
+
+
+def test_bytes_order_retention_and_restart(tmp_path):
+    exif = Image.Exif()
+    exif[274] = 6
+    exif[270] = "synthetic orientation fixture"
+    blobs = [pic(), pic(color=(2, 5, 7, 0)), pic("JPEG", exif=exif), pic(color="teal")]
+    with local_client() as c:
+        assert recent(c) == ([], [])
+        receipts = [save(c, data).json() for data in blobs]
+        assert [r["question_id"] for r in receipts] == [1, 2, 3, 4]
+        with database() as db:
+            assert [
+                x[1:3] for x in db.execute("PRAGMA table_info(t_original_question)")
+            ] == [
+                ("question_id", "INTEGER"),
+                ("image", "BLOB"),
+                ("create_time", "TEXT"),
+            ]
+            assert [
+                x[2:4]
+                for x in db.execute("PRAGMA index_xinfo(original_recent)")
+                if x[5]
+            ] == [("create_time", 1), ("question_id", 1)]
+            rows = db.execute(
+                "SELECT question_id, image, create_time FROM t_original_question ORDER BY question_id"
+            ).fetchall()
+            assert [r["image"] for r in rows] == blobs
+            assert [
+                {
+                    "question_id": r["question_id"],
+                    "create_time": r["create_time"].replace(" ", "T") + "Z",
+                }
+                for r in rows
+            ] == receipts
+            db.execute(
+                "UPDATE t_original_question SET create_time='2025-01-01 00:00:00'"
+            )
+        items, images = recent(c)
+        assert [i["question_id"] for i in items] == [4, 3, 2]
+        assert all(i["create_time"] == "2025-01-01T00:00:00Z" for i in items)
+        assert images == blobs[3:0:-1]
+    with local_client() as reboot:
+        assert recent(reboot) == (items, images)
+        with database() as db:
+            assert (
+                db.execute("SELECT count(*) FROM t_original_question").fetchone()[0]
+                == 4
+            )
+            assert {
+                row[0]
+                for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            } == {"sqlite_sequence", "t_original_question"}
+        assert list(tmp_path.iterdir()) == [tmp_path / "vision.sqlite3"]
+
+
+def historical_rows(db):
+    return [
+        line
+        for line in db.iterdump()
+        if not any(
+            name in line
+            for name in ("t_original_question", "sqlite_sequence", "original_recent")
+        )
+    ]
+
+
+@pytest.mark.parametrize("has_originals", [False, True])
+def test_upgrade_preserves_history(tmp_path, monkeypatch, has_originals):
+    main = tmp_path / "vision.sqlite3"
+    if has_originals:
+        upload_dao.initialize()
+        upload_dao.save_original(pic())
+    with database() as db:
+        db.executescript("""
+            CREATE TABLE papers(id TEXT PRIMARY KEY,stage TEXT,error TEXT);
+            CREATE INDEX old_status ON papers(stage);
+            INSERT INTO papers VALUES('old','read','');
+            CREATE TABLE generation_batches(status TEXT,error TEXT);
+            INSERT INTO generation_batches VALUES('running','');
+            CREATE TABLE bank_questions(id INTEGER, image BLOB);
+            INSERT INTO bank_questions VALUES(7,X'00FF');
+        """)
+        snapshot = list(db.iterdump())
+        original_history = historical_rows(db)
+    inode = main.stat().st_ino
+    private = tmp_path / "originals" / "synthetic.sqlite3"
+    private.parent.mkdir()
+    private.write_bytes(b"untouched")
+    asset = tmp_path / "old" / "page.png"
+    asset.parent.mkdir()
+    asset.write_bytes(pic())
+    connect = sqlite3.connect
+
+    def main_only(path, **kwargs):
+        assert path == main
+        return connect(path, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", main_only)
+    shared = pic(color="blue")
+    with local_client() as a:
+        assert recent(a)[1] == ([pic()] if has_originals else [])
+        with database() as db:
+            if has_originals:
+                assert list(db.iterdump()) == snapshot
+        assert save(a, shared).json()["question_id"] == (2 if has_originals else 1)
+    with local_client() as b:
+        assert recent(b)[1] == ([shared, pic()] if has_originals else [shared])
+        with database() as db:
+            assert historical_rows(db) == original_history
+    assert main.stat().st_ino == inode
+    assert private.read_bytes() == b"untouched"
+    assert asset.read_bytes() == pic()
+
+
+@pytest.mark.parametrize("corrupt", [False, True])
+def test_invalid_database_rejected_in_place(tmp_path, corrupt):
+    path = tmp_path / "vision.sqlite3"
+    if corrupt:
+        path.write_bytes(b"invalid database")
+    else:
+        with database() as db:
+            db.execute("CREATE TABLE t_original_question(image TEXT)")
+    before = path.read_bytes()
+    with (
+        pytest.raises(sqlite3.DatabaseError if corrupt else RuntimeError),
+        local_client(),
+    ):
+        pytest.fail("unexpected startup")
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("kind", ["apng-default", "text-crc"])
+def test_png_integrity(kind):
+    from original_samples import sample
+
+    with local_client() as c:
+        save(c, sample(kind), 422)
+        assert recent(c) == ([], [])
+        good = pic(color=(10, 20, 30, 0))
+        assert save(c, good).json()["question_id"] == 1
+        assert recent(c)[1] == [good]
+
+
+def test_jpeg_scan_integrity():
+    from original_samples import sample
+
+    with local_client() as c:
+        save(c, sample("short-scan"), 422)
+        assert recent(c) == ([], [])
+        for kind in ("baseline", "progressive", "restart", "cmyk"):
+            data = sample(kind)
+            save(c, data)
+            assert recent(c)[1][0] == data
+
+
+def test_form_format_and_limits():
+    with local_client() as c:
+        png = pic()
+        extra = ("image", ("x.png", png))
+        for fields in [
+            [extra, extra],
+            [extra, ("owner", (None, "123"))],
+            [("wrong", ("x", png))],
+            [("image", (None, "text"))],
+        ]:
+            checked(c.post(URL, files=fields), 422)
+        checked(c.post(URL, json={"image": "x"}), 422)
+        save(c, b"", 422)
+        save(c, pic("GIF"), 415)
+        save(c, png[:-28], 422)
+        save(c, png[:-1], 422)
+        save(c, pic("JPEG")[:-120], 422)
+        save(
+            c,
+            pic(save_all=True, append_images=[Image.new("RGBA", (8, 200), "blue")]),
+            422,
+        )
+        out = BytesIO()
+        Image.new("1", (6001, 4000)).save(out, "PNG")
+        save(c, out.getvalue(), 422)
+        exact = png.ljust(upload_service.LIMIT, b"\0")
+        save(c, exact + b"\0", 413)
+        save(c, exact + bytes(128 * 1024), 413)
+        assert recent(c) == ([], [])
+        save(c, exact)
+        assert recent(c)[1] == [exact]
+
+
+def test_upload_closes_only_parsed_forms(monkeypatch):
+    closed = []
+    close = FormData.close
+
+    async def record_close(form):
+        await close(form)
+        closed.append(list(form))
+
+    monkeypatch.setattr(FormData, "close", record_close)
+    with local_client() as c:
+        error = {"detail": "仅可提交一个 image 文件字段"}
+        headers = {"Content-Type": "multipart/form-data"}
+        assert checked(c.post(URL, headers=headers), 422).json() == error
+        assert closed == []
+
+        headers = {"Content-Type": "multipart/form-data; boundary=empty"}
+        empty = c.post(URL, headers=headers, content=b"--empty--\r\n")
+        assert checked(empty, 422).json() == error
+        wrong = c.post(URL, files={"wrong": ("x.png", pic())})
+        assert checked(wrong, 422).json() == error
+        assert closed == [[], ["wrong"]]
+
+        assert save(c, pic()).json()["question_id"] == 1
+        assert closed == [[], ["wrong"], ["image"]]
+        failure = Mock(side_effect=[OSError(), MultiPartException("store")])
+        monkeypatch.setattr(upload_service, "store", failure)
+        assert save(c, pic(), 500).json() == {"detail": "截图存储暂不可用，请稍后重试"}
+        assert len(closed) == 4
+        with pytest.raises(MultiPartException, match="store"):
+            save(c, pic())
+        assert len(closed) == 5
+
+
+def test_concurrent_first_writes(monkeypatch):
+    with local_client() as a, local_client() as b:
+        gate = Barrier(2, timeout=5)
+
+        @contextmanager
+        def simultaneous_writes():
+            with database() as db:
+                gate.wait()
+                yield db
+
+        first, second = pic(), pic(color="blue")
+        results = []
+        with monkeypatch.context() as scoped:
+            scoped.setattr(upload_dao, "database", simultaneous_writes)
+            thread = Thread(target=lambda: results.append(save(a, first).json()))
+            thread.start()
+            try:
+                receipt = save(b, second).json()
+            finally:
+                thread.join(10)
+        assert not thread.is_alive()
+        images = {results[0]["question_id"]: first, receipt["question_id"]: second}
+        assert sorted(images) == [1, 2]
+        assert recent(a)[1] == [images[2], images[1]]
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_storage_failure_rolls_back(tmp_path, monkeypatch, existing):
+    with local_client() as c:
+        if existing:
+            save(c, pic())
+        before = recent(c)
+
+        @contextmanager
+        def fail_commit():
+            with database() as db:
+                yield db
+                raise sqlite3.OperationalError(f"injected error at {tmp_path}")
+
+        with monkeypatch.context() as scoped:
+            scoped.setattr(upload_dao, "database", fail_commit)
+            assert str(tmp_path) not in save(c, pic(color="green"), 500).text
+            assert str(tmp_path) not in checked(c.get(QUERY), 500).text
+        assert recent(c) == before
+        assert save(c, pic(color="blue")).json()["question_id"] == (
+            2 if existing else 1
+        )
+
+
+def test_wrong_index_is_not_replaced(tmp_path):
+    upload_dao.initialize()
+    with database() as db:
+        db.execute("DROP INDEX original_recent")
+        db.execute(
+            "CREATE INDEX original_recent ON t_original_question(create_time ASC)"
+        )
+    path = tmp_path / "vision.sqlite3"
+    before = path.read_bytes()
+    with pytest.raises(RuntimeError, match="索引不兼容"), local_client():
+        pytest.fail("unexpected startup")
+    assert path.read_bytes() == before
+
+
+def test_private_storage_never_served(tmp_path, monkeypatch):
+    monkeypatch.setenv("XINGYA_VISION_DIR", str(tmp_path / "private"))
+    with pytest.raises(RuntimeError, match="静态资源"):
+        create_app(tmp_path)
