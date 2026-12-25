@@ -727,7 +727,7 @@ def test_identification_text_and_messages(recognition, origin):
     recognition.OpenAI.assert_called_once_with(
         api_key="synthetic-key",
         base_url="https://ark.cn-beijing.volces.com/api/v3",
-        timeout=60.0,
+        timeout=300.0,
         max_retries=0,
         http_client=recognition.transport.return_value,
     )
@@ -935,7 +935,7 @@ def test_model_diagnostics(
     def upstream(request):
         """在内存里检查实际超时参数，并模拟指定失败。"""
         assert request.extensions["timeout"] == dict.fromkeys(
-            ("connect", "read", "write", "pool"), 60.0
+            ("connect", "read", "write", "pool"), 300.0
         )
         if isinstance(failure, int):
             return httpx.Response(

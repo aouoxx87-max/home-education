@@ -134,7 +134,7 @@ def create_client(key: str) -> OpenAI:
             api_key=key,
             base_url="https://ark.cn-beijing.volces.com/api/v3",
             max_retries=0,
-            timeout=60.0,
+            timeout=300.0,
             http_client=transport,
         )
         cleanup.pop_all()
