@@ -7,8 +7,7 @@ from threading import Lock
 
 from openai import APITimeoutError, DefaultHttpxClient, OpenAI, OpenAIError
 
-from .system_prompt import system_prompt
-from .upload_service import UploadError
+from . import picture_system_prompt, question_system_prompt
 
 IMAGE_PATH = Path("/Users/bytedance/Desktop/应用题.png")
 QUESTION = "请按系统规则处理输入材料。"
@@ -17,19 +16,37 @@ QUESTION = "请按系统规则处理输入材料。"
 logging.getLogger("openai._base_client").setLevel(logging.WARNING)
 
 
-class PictureRecognizer:
+class ModelError(Exception):
+    def __init__(self, status_code: int, detail: str):
+        """只向接口层传递可公开的状态码与错误信息。"""
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
+
+
+class PictureService:
     def __init__(self) -> None:
         """每个应用生命周期独立持有客户端，启动时不读取密钥。"""
         self.client: OpenAI | None = None
         self._lock = Lock()
 
     def identify_picture(self) -> str:
-        """识别当前图片，将 SDK 初始化和调用异常转为脱敏错误。"""
+        """按原试题提示词识别固定图片。"""
+        return self._run(question_system_prompt.system_prompt, QUESTION)
+
+    def generate_picture(self, data: str) -> str:
+        """仅将题目详情附在用户指令后，保持绘图系统提示词独立。"""
+        return self._run(
+            picture_system_prompt.system_prompt, f"{QUESTION}题目详细内容为：{data}"
+        )
+
+    def _run(self, system_prompt: str, instruction: str) -> str:
+        """共用客户端执行一次模型请求，屏蔽 SDK 异常细节。"""
         try:
             client, url = self.prepare_request()
-            return request_text(client, url)
+            return request_text(client, url, system_prompt, instruction)
         except (APITimeoutError, TimeoutError):
-            raise UploadError(504, "识别服务响应超时") from None
+            raise ModelError(504, "识别服务响应超时") from None
         except (
             OpenAIError,
             OSError,
@@ -38,7 +55,7 @@ class PictureRecognizer:
             AttributeError,
             TypeError,
         ):
-            raise UploadError(502, "识别服务请求失败") from None
+            raise ModelError(502, "识别服务请求失败") from None
 
     def prepare_request(self) -> tuple[OpenAI, str]:
         """首次按密钥、图片、客户端的顺序初始化，后续只重读图片。"""
@@ -60,7 +77,7 @@ def api_key() -> str:
     """从进程环境中取得非空的识别服务密钥。"""
     key = os.getenv("SEED_API_KEY")
     if not key or not key.strip():
-        raise UploadError(503, "未配置识别服务密钥")
+        raise ModelError(503, "未配置识别服务密钥")
     return key
 
 
@@ -85,15 +102,15 @@ def image_url() -> str:
     try:
         data = IMAGE_PATH.read_bytes()
     except OSError:
-        raise UploadError(500, "无法读取待识别图片") from None
+        raise ModelError(500, "无法读取待识别图片") from None
     if not data:
-        raise UploadError(500, "待识别图片为空")
+        raise ModelError(500, "待识别图片为空")
     encoded = base64.b64encode(data).decode("utf-8")
     return f"data:image/png;base64,{encoded}"
 
 
-def request_text(client: OpenAI, url: str) -> str:
-    """发起一次识别请求，检查完成状态并保留响应原文。"""
+def request_text(client: OpenAI, url: str, system_prompt: str, instruction: str) -> str:
+    """发起一次模型请求，检查完成状态并保留响应原文。"""
     response = client.responses.create(
         model="ep-20260810212613-7jpn6",
         input=[
@@ -102,14 +119,14 @@ def request_text(client: OpenAI, url: str) -> str:
                 "role": "user",
                 "content": [
                     {"type": "input_image", "image_url": url},
-                    {"type": "input_text", "text": QUESTION},
+                    {"type": "input_text", "text": instruction},
                 ],
             },
         ],
     )
     text = getattr(response, "output_text", None)
     if getattr(response, "status", None) not in (None, "completed"):
-        raise UploadError(502, "识别服务未完成请求")
+        raise ModelError(502, "识别服务未完成请求")
     if not isinstance(text, str) or not text.strip():
-        raise UploadError(502, "识别服务未返回有效文本")
+        raise ModelError(502, "识别服务未返回有效文本")
     return text

@@ -19,11 +19,11 @@ from PIL import Image
 from starlette.datastructures import FormData
 from starlette.formparsers import MultiPartException
 
+from app.llm_module import llm_service as llm
+from app.llm_module import picture_system_prompt, question_system_prompt
+from app.llm_module.llm_service import IMAGE_PATH
 from app.main import app, create_app
-from app.upload_module import llm_identifucation as llm
 from app.upload_module import upload_dao, upload_service
-from app.upload_module.llm_identifucation import IMAGE_PATH
-from app.upload_module.system_prompt import system_prompt
 from app.upload_module.upload_dao import database
 
 ORIGIN = "http://127.0.0.1:18765"
@@ -43,6 +43,8 @@ def local_client(application=app, host="127.0.0.1"):
 URL = "/upload"
 QUERY = URL + "/query"
 IDENTIFY = "/picture/identifucation"
+GENERATE = "/picture/generate"
+MODEL_PATHS = [IDENTIFY, GENERATE + "?data=synthetic-only"]
 
 
 @pytest.fixture(autouse=True)
@@ -118,6 +120,7 @@ def recent(c):
 
 @pytest.mark.parametrize("static", [False, True])
 def test_routes_and_retired_paths(tmp_path, static):
+    """核对所有路由及必填参数，旧路径与别名均不应可用。"""
     dist = tmp_path / "dist"
     if static:
         dist.mkdir()
@@ -127,6 +130,7 @@ def test_routes_and_retired_paths(tmp_path, static):
         (URL, {"POST"}, "save_upload"),
         (QUERY, {"GET"}, "query_recent"),
         (IDENTIFY, {"GET"}, "identify_picture"),
+        (GENERATE, {"GET"}, "generate_picture"),
     ]
     if static:
         expected.append(("", None, "frontend"))
@@ -138,7 +142,14 @@ def test_routes_and_retired_paths(tmp_path, static):
         URL: {"post"},
         QUERY: {"get"},
         IDENTIFY: {"get"},
+        GENERATE: {"get"},
     }
+    generation = paths[GENERATE]["get"]
+    assert "requestBody" not in generation
+    assert set(generation["responses"]["200"]["content"]) == {"text/plain"}
+    (param,) = generation["parameters"]
+    assert param["name"] == "data" and param["in"] == "query"
+    assert param["required"] and param["schema"]["type"] == "string"
     assert "requestBody" not in paths[IDENTIFY]["get"]
     assert set(paths[IDENTIFY]["get"]["responses"]["200"]["content"]) == {"text/plain"}
     for path, method, operation_id, status in [
@@ -171,6 +182,11 @@ retired = """POST /math/upload
 GET /math/upload/query
 POST /upload/
 GET /upload/query/
+GET /picture/generate/
+GET /upload/picture/generate
+POST /picture/generate
+HEAD /picture/generate
+OPTIONS /picture/generate
 GET /picture/identifucation/
 GET /picture/identification
 GET /upload/picture/identifucation
@@ -231,7 +247,7 @@ GET /api/subjects/english/daily-summary""".splitlines()
     ],
 )
 def test_rejected_sources(bad, monkeypatch):
-    """验证三个接口都拒绝无效来源。"""
+    """验证四个接口都拒绝无效来源。"""
     with local_client() as c:
         with monkeypatch.context() as scoped:
             scoped.setattr(
@@ -242,7 +258,8 @@ def test_rejected_sources(bad, monkeypatch):
             )
             checked(c.post(URL, headers=bad), 403)
             checked(c.get(QUERY, headers=bad), 403)
-            checked(c.get(IDENTIFY, headers=bad), 403)
+            for path in MODEL_PATHS:
+                checked(c.get(path, headers=bad), 403)
         assert recent(c) == ([], [])
 
 
@@ -598,15 +615,16 @@ def recognition(monkeypatch):
     return fake
 
 
-def test_identification_rejected_before_io(recognition):
+@pytest.mark.parametrize("path", MODEL_PATHS)
+def test_model_rejected_before_io(recognition, path):
     """所有拒绝分支必须先于密钥、图片、传输和 SDK 访问。"""
     with local_client(host="192.0.2.1") as remote:
         remote.headers.clear()
-        checked(remote.get(IDENTIFY), 403)
+        checked(remote.get(path), 403)
     with local_client() as c:
         save(c, pic())
         assert recent(c)[1] == [pic()]
-        checked(c.get(IDENTIFY, headers={"Sec-Fetch-Dest": "image"}), 403)
+        checked(c.get(path, headers={"Sec-Fetch-Dest": "image"}), 403)
         c.headers.clear()
         for header, value in [
             ("Purpose", "prefetch"),
@@ -630,7 +648,7 @@ def test_identification_rejected_before_io(recognition):
             ("Referer", "https://example.org/"),
             ("Host", "127.0.0.1:18766"),
         ]:
-            checked(c.get(IDENTIFY, headers={header: value}), 403)
+            checked(c.get(path, headers={header: value}), 403)
         for name, valid, invalid in [
             ("Host", "127.0.0.1:18765", "example.org"),
             ("Origin", ORIGIN, "null"),
@@ -641,11 +659,12 @@ def test_identification_rejected_before_io(recognition):
         ]:
             for values in [(valid, valid), (valid, invalid), (invalid, valid)]:
                 headers = [(name, values[0]), (name.lower(), values[1])]
-                checked(c.get(IDENTIFY, headers=headers), 403)
-        checked(c.get(IDENTIFY + "?model=other&path=x&text=y"), 400)
-        checked(c.request("GET", IDENTIFY, content=b"not allowed"), 400)
-        checked(c.get(IDENTIFY, headers={"Origin": "null"}), 403)
-        checked(c.get(IDENTIFY, headers={"Host": "example.org:18765"}), 403)
+                checked(c.get(path, headers=headers), 403)
+        if path == IDENTIFY:
+            checked(c.get(IDENTIFY + "?model=other&path=x&text=y"), 400)
+        checked(c.request("GET", path, content=b"not allowed"), 400)
+        checked(c.get(path, headers={"Origin": "null"}), 403)
+        checked(c.get(path, headers={"Host": "example.org:18765"}), 403)
     recognition.getenv.assert_not_called()
     recognition.read_bytes.assert_not_called()
     recognition.transport.assert_not_called()
@@ -669,16 +688,14 @@ def test_identification_rejected_before_io(recognition):
         {"Sec-Fetch-Mode": "same-origin", "Origin": ORIGIN},
     ],
 )
-def test_identification_without_required_marker(recognition, headers):
-    """无标记和旧客户端都可显式识别，标记值不再参与判断。"""
+@pytest.mark.parametrize("path", MODEL_PATHS)
+def test_model_without_required_marker(recognition, headers, path):
+    """两个模型接口均不依赖标记，兼容旧客户端。"""
     create = recognition.client.responses.create
     create.return_value = SimpleNamespace(output_text="  结果\n")
     with local_client() as c:
         c.headers.clear()
-        assert (
-            checked(c.get(IDENTIFY, headers=headers), 200).content
-            == "  结果\n".encode()
-        )
+        assert checked(c.get(path, headers=headers), 200).content == "  结果\n".encode()
     create.assert_called_once()
 
 
@@ -714,6 +731,7 @@ def test_identification_text_and_messages(recognition, origin):
         http_client=recognition.transport.return_value,
     )
     recognition.client.close.assert_called_once_with()
+    system_prompt = question_system_prompt.system_prompt
     assert hashlib.sha256(system_prompt.encode()).hexdigest() == (
         "c9e58566a327d1cd1ba7c570773df26cf21f3612026c9d74f74b004707eba2f7"
     )
@@ -739,27 +757,31 @@ def test_identification_text_and_messages(recognition, origin):
     )
 
 
-def test_identification_concurrent_first_use(recognition, monkeypatch):
+@pytest.mark.parametrize("second_path", MODEL_PATHS)
+def test_concurrent_first_use(recognition, monkeypatch, second_path):
     """让第二个请求在首次构造期间进入，并验证模型调用可以并行。"""
     constructing, second_request = Event(), Event()
     concurrent_calls = Barrier(2, timeout=5)
-    prepare = llm.PictureRecognizer.prepare_request
+    prepare = llm.PictureService.prepare_request
 
     def prepare_request(self):
+        """记录初始化未完成时进入的第二次请求。"""
         if constructing.is_set():
             second_request.set()
         return prepare(self)
 
     def construct(**kwargs):
+        """阻塞首次初始化，直到并发请求进入。"""
         constructing.set()
         assert second_request.wait(5)
         return recognition.client
 
     def respond(**kwargs):
+        """核对两次请求可同时进入模型调用。"""
         concurrent_calls.wait()
         return SimpleNamespace(output_text="并发识别")
 
-    monkeypatch.setattr(llm.PictureRecognizer, "prepare_request", prepare_request)
+    monkeypatch.setattr(llm.PictureService, "prepare_request", prepare_request)
     recognition.OpenAI.side_effect = construct
     recognition.client.responses.create.side_effect = respond
     with local_client() as c:
@@ -768,7 +790,7 @@ def test_identification_concurrent_first_use(recognition, monkeypatch):
         thread.start()
         try:
             assert constructing.wait(5)
-            results.append(c.get(IDENTIFY))
+            results.append(c.get(second_path))
         finally:
             thread.join(10)
         assert not thread.is_alive()
@@ -792,7 +814,7 @@ def test_identification_reuse_and_shutdown(recognition):
         recognition.OpenAI.assert_not_called()
         assert checked(c.get(IDENTIFY), 200).text == "第一轮"
         recognition.read_bytes.return_value = pic(color="blue")
-        checked(c.get(IDENTIFY, headers={"Purpose": "prefetch"}), 403)
+        checked(c.get(GENERATE + "?data=test", headers={"Purpose": "prefetch"}), 403)
         assert checked(c.get(IDENTIFY), 200).text == "第一轮"
         recognition.getenv.assert_called_once_with("SEED_API_KEY")
         recognition.OpenAI.assert_called_once()
@@ -826,17 +848,21 @@ def test_identification_init_failure_can_retry(recognition):
 
 
 @pytest.mark.parametrize("key", [None, "", "   "])
-def test_identification_missing_key(recognition, key):
+@pytest.mark.parametrize("path", MODEL_PATHS)
+def test_model_missing_key(recognition, key, path):
+    """缺失密钥时不访问图片或初始化客户端。"""
     recognition.getenv.return_value = key
     with local_client() as c:
-        response = checked(c.get(IDENTIFY), 503)
+        response = checked(c.get(path), 503)
     assert response.json() == {"detail": "未配置识别服务密钥"}
     recognition.read_bytes.assert_not_called()
     recognition.OpenAI.assert_not_called()
 
 
 @pytest.mark.parametrize("error", [FileNotFoundError, PermissionError, None])
-def test_identification_unreadable_picture(recognition, error, caplog):
+@pytest.mark.parametrize("path", MODEL_PATHS)
+def test_model_unreadable_picture(recognition, error, caplog, path):
+    """图片不可用时返回脱敏错误。"""
     if error:
         recognition.read_bytes.side_effect = error(
             "/Users/bytedance/Desktop/应用题.png"
@@ -844,7 +870,7 @@ def test_identification_unreadable_picture(recognition, error, caplog):
     else:
         recognition.read_bytes.return_value = b""
     with local_client() as c:
-        response = checked(c.get(IDENTIFY), 500)
+        response = checked(c.get(path), 500)
     assert "/Users/" not in response.text + caplog.text
     recognition.OpenAI.assert_not_called()
 
@@ -864,14 +890,16 @@ def test_identification_unreadable_picture(recognition, error, caplog):
         (SimpleNamespace(status="incomplete", output_text="partial"), 502),
     ],
 )
-def test_identification_upstream_failure(recognition, result, status, caplog):
+@pytest.mark.parametrize("path", MODEL_PATHS)
+def test_model_upstream_failure(recognition, result, status, caplog, path):
+    """上游异常或无效输出只返回公开错误，不自动重试。"""
     create = recognition.client.responses.create
     if isinstance(result, Exception):
         create.side_effect = result
     else:
         create.return_value = result
     with local_client() as c:
-        response = checked(c.get(IDENTIFY), status)
+        response = checked(c.get(path), status)
     create.assert_called_once()
     recognition.client.close.assert_called_once_with()
     for secret in [
@@ -882,3 +910,124 @@ def test_identification_upstream_failure(recognition, result, status, caplog):
         base64.b64encode(pic()).decode(),
     ]:
         assert secret not in response.text + caplog.text
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "",
+        "?data",
+        "?data=",
+        "?data=+%09%E3%80%80%0A",
+        "?other=private",
+        "?data=private&data=private",
+        "?data=private&%64ata=",
+        "?data=private&x=",
+        "?x=private&data=valid",
+    ],
+)
+def test_generate_invalid_query(recognition, query):
+    """无效参数不得返回原始值或触发密钥、图片与模型访问。"""
+    with local_client() as c:
+        c.headers.clear()
+        reply = checked(c.get(GENERATE + query), 400)
+    assert "private" not in reply.text
+    recognition.getenv.assert_not_called()
+    recognition.read_bytes.assert_not_called()
+    recognition.OpenAI.assert_not_called()
+    recognition.client.responses.create.assert_not_called()
+
+
+def test_generate_preserves_data_and_svg(recognition):
+    """验证图文顺序、系统提示词隔离、URL 解码和 SVG 纯文本响应。"""
+    data = " \t题目：π × 2 + x = 50% & #? / %2B\r\n\\frac{3}{4} <图>🍎 \n"
+    output = ' \n<结果><svg xmlns="http://www.w3.org/2000/svg">\n<text>\\x</text></svg></结果>\r\n '
+    create = recognition.client.responses.create
+    create.return_value = SimpleNamespace(status="completed", output_text=output)
+    with local_client() as c:
+        c.headers.clear()
+        reply = checked(c.get(GENERATE, params={"data": data}), 200)
+    assert reply.headers["content-type"] == "text/plain; charset=utf-8"
+    assert reply.headers["x-content-type-options"] == "nosniff"
+    assert reply.headers["referrer-policy"] == "no-referrer"
+    assert reply.content == output.encode()
+    prompt = picture_system_prompt.system_prompt
+    assert len(prompt) == 1519 and len(prompt.encode()) == 3269
+    assert not prompt.endswith(("\n", "\r"))
+    assert hashlib.sha256(prompt.encode()).hexdigest() == (
+        "9f31d0f14783b32af573bf5c0941d5bf14bf6cbb93dbbde3752760d33680236e"
+    )
+    image = base64.b64encode(pic()).decode("utf-8")
+    create.assert_called_once_with(
+        model="ep-20260810212613-7jpn6",
+        input=[
+            {"role": "system", "content": prompt},
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "input_image",
+                        "image_url": f"data:image/png;base64,{image}",
+                    },
+                    {
+                        "type": "input_text",
+                        "text": "请按系统规则处理输入材料。题目详细内容为：" + data,
+                    },
+                ],
+            },
+        ],
+    )
+
+
+def test_shared_client_separate_messages(recognition):
+    """先生成再识别时只创建一个客户端，不在请求间复用题目或提示词。"""
+    create = recognition.client.responses.create
+    create.return_value = SimpleNamespace(output_text="ok")
+    with local_client() as c:
+        c.headers.clear()
+        checked(c.get(GENERATE + "?data=one+%2B+two"), 200)
+        checked(c.get(IDENTIFY), 200)
+        checked(c.get(GENERATE, params={"data": "第二题"}), 200)
+        recognition.client.close.assert_not_called()
+    recognition.OpenAI.assert_called_once()
+    recognition.getenv.assert_called_once_with("SEED_API_KEY")
+    recognition.client.close.assert_called_once_with()
+    assert recognition.read_bytes.call_count == 3
+    first, second, third = [call.kwargs["input"] for call in create.call_args_list]
+    assert (
+        first[0]
+        == third[0]
+        == {"role": "system", "content": picture_system_prompt.system_prompt}
+    )
+    assert second[0] == {
+        "role": "system",
+        "content": question_system_prompt.system_prompt,
+    }
+    assert [msg[1]["content"][1]["text"] for msg in (first, second, third)] == [
+        "请按系统规则处理输入材料。题目详细内容为：one + two",
+        "请按系统规则处理输入材料。",
+        "请按系统规则处理输入材料。题目详细内容为：第二题",
+    ]
+
+
+def test_generate_access_log_scope(recognition):
+    """成功、参数错误和来源拒绝均在服务器记录响应前清除查询串。"""
+    queries = []
+
+    async def observe(scope, receive, send):
+        """模拟服务器读取 ASGI 访问日志字段。"""
+
+        async def capture(message):
+            """仅在发送响应头时检查查询串。"""
+            if message["type"] == "http.response.start":
+                queries.append(scope["query_string"])
+            await send(message)
+
+        await app(scope, receive, capture)
+
+    recognition.client.responses.create.return_value = SimpleNamespace(output_text="ok")
+    with local_client(observe) as c:
+        checked(c.get(GENERATE + "?data=private"), 200)
+        checked(c.get(GENERATE + "?data=private&x=test"), 400)
+        checked(c.get(GENERATE + "?data=private", headers={"Host": "invalid"}), 403)
+    assert queries == [b"", b"", b""]
