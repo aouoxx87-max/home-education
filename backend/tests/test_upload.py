@@ -12,9 +12,10 @@ from threading import Barrier, Event, Thread, get_ident
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
-from openai import APITimeoutError, OpenAIError
+from openai import APITimeoutError, OpenAI, OpenAIError
 from PIL import Image
 from starlette.datastructures import FormData
 from starlette.formparsers import MultiPartException
@@ -910,6 +911,65 @@ def test_model_upstream_failure(recognition, result, status, caplog, path):
         base64.b64encode(pic()).decode(),
     ]:
         assert secret not in response.text + caplog.text
+
+
+@pytest.mark.parametrize(
+    "failure, diagnostic, status",
+    [
+        (httpx.ConnectTimeout, "timeout_phase=connect", 504),
+        (httpx.ReadTimeout, "timeout_phase=read", 504),
+        (httpx.WriteTimeout, "timeout_phase=write", 504),
+        (httpx.PoolTimeout, "timeout_phase=pool", 504),
+        (httpx.TimeoutException, "timeout_phase=sdk_unknown", 504),
+        (408, "upstream_status=408", 502),
+        (429, "upstream_status=429", 502),
+        (504, "upstream_status=504", 502),
+    ],
+)
+@pytest.mark.parametrize("operation", ["identify", "generate"])
+def test_model_diagnostics(
+    recognition, monkeypatch, caplog, failure, diagnostic, status, operation
+):
+    """让真实 SDK 处理模拟传输异常或 HTTP 错误，确保只发一次且诊断字段固定。"""
+
+    def upstream(request):
+        """在内存里检查实际超时参数，并模拟指定失败。"""
+        assert request.extensions["timeout"] == dict.fromkeys(
+            ("connect", "read", "write", "pool"), 60.0
+        )
+        if isinstance(failure, int):
+            return httpx.Response(
+                failure, json={"error": {"message": "private upstream details"}}
+            )
+        raise failure("private upstream details", request=request)
+
+    send = Mock(side_effect=upstream)
+    recognition.transport.return_value = httpx.Client(
+        transport=httpx.MockTransport(send), trust_env=False
+    )
+    recognition.OpenAI.side_effect = OpenAI
+    monkeypatch.setattr(llm, "monotonic", Mock(side_effect=[10.0, 10.25]))
+    with local_client() as c:
+        if operation == "generate":
+            response = c.get(GENERATE, params={"data": "合成题目\n第二行 + 50%"})
+        else:
+            response = c.get(IDENTIFY)
+    checked(response, status)
+    send.assert_called_once()
+    assert recognition.transport.return_value.is_closed
+    (record,) = [r for r in caplog.records if r.name == llm.__name__]
+    assert (
+        record.getMessage()
+        == f"model_request operation={operation} {diagnostic} elapsed_ms=250"
+    )
+    assert record.exc_info is None
+    assert "private upstream details" not in response.text + caplog.text
+
+
+def test_unattributed_timeout():
+    """没有 HTTPX 原因链时不声称是读取超时。"""
+    assert llm.timeout_phase(TimeoutError()) == "unknown"
+    assert llm.timeout_phase(APITimeoutError(request=Mock())) == "sdk_unknown"
 
 
 @pytest.mark.parametrize(

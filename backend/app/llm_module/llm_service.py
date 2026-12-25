@@ -4,13 +4,23 @@ import os
 from contextlib import ExitStack
 from pathlib import Path
 from threading import Lock
+from time import monotonic
+from typing import Literal
 
-from openai import APITimeoutError, DefaultHttpxClient, OpenAI, OpenAIError
+import httpx
+from openai import (
+    APIStatusError,
+    APITimeoutError,
+    DefaultHttpxClient,
+    OpenAI,
+    OpenAIError,
+)
 
 from . import picture_system_prompt, question_system_prompt
 
 IMAGE_PATH = Path("/Users/bytedance/Desktop/应用题.png")
 QUESTION = "请按系统规则处理输入材料。"
+logger = logging.getLogger(__name__)
 
 # SDK 的调试日志会包含完整的请求体和图片。
 logging.getLogger("openai._base_client").setLevel(logging.WARNING)
@@ -32,21 +42,43 @@ class PictureService:
 
     def identify_picture(self) -> str:
         """按原试题提示词识别固定图片。"""
-        return self._run(question_system_prompt.system_prompt, QUESTION)
+        return self._run("identify", question_system_prompt.system_prompt, QUESTION)
 
     def generate_picture(self, data: str) -> str:
         """仅将题目详情附在用户指令后，保持绘图系统提示词独立。"""
         return self._run(
-            picture_system_prompt.system_prompt, f"{QUESTION}题目详细内容为：{data}"
+            "generate",
+            picture_system_prompt.system_prompt,
+            f"{QUESTION}题目详细内容为：{data}",
         )
 
-    def _run(self, system_prompt: str, instruction: str) -> str:
-        """共用客户端执行一次模型请求，屏蔽 SDK 异常细节。"""
+    def _run(
+        self,
+        operation: Literal["identify", "generate"],
+        system_prompt: str,
+        instruction: str,
+    ) -> str:
+        """执行一次模型请求，诊断记录仅含操作、超时阶段或上游状态以及耗时。"""
+        started = monotonic()
         try:
             client, url = self.prepare_request()
             return request_text(client, url, system_prompt, instruction)
-        except (APITimeoutError, TimeoutError):
+        except (APITimeoutError, TimeoutError) as exc:
+            logger.warning(
+                "model_request operation=%s timeout_phase=%s elapsed_ms=%d",
+                operation,
+                timeout_phase(exc),
+                (monotonic() - started) * 1000,
+            )
             raise ModelError(504, "识别服务响应超时") from None
+        except APIStatusError as exc:
+            logger.warning(
+                "model_request operation=%s upstream_status=%d elapsed_ms=%d",
+                operation,
+                exc.status_code,
+                (monotonic() - started) * 1000,
+            )
+            raise ModelError(502, "识别服务请求失败") from None
         except (
             OpenAIError,
             OSError,
@@ -71,6 +103,18 @@ class PictureService:
         """应用停止接收请求后释放已创建的连接池。"""
         if self.client is not None:
             self.client.close()
+
+
+def timeout_phase(exc: APITimeoutError | TimeoutError) -> str:
+    """从 SDK 保留的 HTTPX 异常原因识别阶段，缺乏证据时不推断为读取超时。"""
+    if not isinstance(exc, APITimeoutError):
+        return "unknown"
+    return {
+        httpx.ConnectTimeout: "connect",
+        httpx.ReadTimeout: "read",
+        httpx.WriteTimeout: "write",
+        httpx.PoolTimeout: "pool",
+    }.get(type(exc.__cause__), "sdk_unknown")
 
 
 def api_key() -> str:
