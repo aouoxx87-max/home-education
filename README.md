@@ -18,7 +18,7 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 
 ## 请求边界
 
-只使用回环监听及 `--no-proxy-headers`。Host 必须是实际监听端口上的 `127.0.0.1`、`localhost`、`ark-vision.localhost` 或 `[::1]`。三个接口均需 `X-Xiaoxiao-Request: 1`。POST 必须带同源 Origin，GET 可省略，提供时须与协议、主机和端口完全一致。Sec-Fetch-Site 如存在必须为 same-origin。Referer 如存在须同源。不开 CORS，不支持跨站预检，不使用 Cookie 或会话。前端不携带凭据、不跟随重定向、不自动重发。以上措施限制浏览器跨站访问，无法防范能直接访问本机服务或文件的恶意进程。
+只使用回环监听及 `--no-proxy-headers`。Host 必须是实际监听端口上的 `127.0.0.1`、`localhost`、`ark-vision.localhost` 或 `[::1]`。仅 `POST /upload` 和 `GET /upload/query` 必须携带 `X-Xiaoxiao-Request: 1`。POST 必须带同源 Origin，GET 可省略，提供时须与协议、主机和端口完全一致。Sec-Fetch-Site 如存在必须为 same-origin。Referer 如存在须同源。不开 CORS，不支持跨站预检，不使用 Cookie 或会话。前端不携带凭据、不跟随重定向、不自动重发。以上措施限制浏览器跨站访问，无法防范能直接访问本机服务或文件的恶意进程。
 
 | 请求 | 输入 | 成功响应 |
 | --- | --- | --- |
@@ -27,6 +27,14 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 | GET `/picture/identifucation` | 无查询参数、无请求体 | 200 `text/plain; charset=utf-8`，原样返回模型输出 |
 
 **识别接口会将固定的桌面文件「应用题.png」发往火山方舟，可能产生费用。** 仅在明确调用并通过访问校验后读取 `SEED_API_KEY` 和图片。打开页面、上传和查询均不会触发识别。该接口拒绝预加载和页面导航（403），拒绝查询参数或非空请求体（400）。密钥缺失返回 503，图片不可读或为空返回 500，上游失败、未完成或无有效文本返回 502，超时返回 504。SDK 超时设置为 60 秒，禁用自动重试与重定向。超时不代表上游未计费，请勿自动重发。
+
+在本机用 Postman 选择 GET，或运行下列命令即可调用识别接口，无需自定义请求头。旧客户端可继续携带原标记。服务端先发送系统提示词，再在同一条用户消息中依次放入固定图片和文本 `请按系统规则处理输入材料。`。
+
+```sh
+curl --noproxy '*' http://127.0.0.1:8523/picture/identifucation
+```
+
+识别接口拒绝重复的 Host、Origin、Referer、Sec-Fetch-Site、Sec-Fetch-Mode 和 Sec-Fetch-Dest 头。若提供 `Sec-Fetch-Mode`，只接受 `cors` 或 `same-origin`，若提供 `Sec-Fetch-Dest`，只接受 `empty`。携带 `Sec-Fetch-User`、预取或预渲染提示的请求会被拒绝。图片、脚本、iframe 和 no-cors 请求带有这些加载特征时无法触发识别。若浏览器或代理省略了所有来源与加载特征，服务无法把这类请求与普通本机命令行请求区分开，本机进程也可直接调用。
 
 上传查询按 `create_time DESC, question_id DESC LIMIT 3` 读取。成功和错误均使用 `Cache-Control: private, no-store`。错误返回 `detail`，来源拒绝 403，过大 413，格式不支持 415，内容或表单无效 422，存储故障 500。无旧路径别名或重定向。OpenAPI 可在进程内通过 `app.openapi()` 检查，未开放在线文档。
 

@@ -11,7 +11,7 @@ from .system_prompt import system_prompt
 from .upload_service import UploadError
 
 IMAGE_PATH = Path("/Users/bytedance/Desktop/应用题.png")
-QUESTION = "根据图片，表格中列出了多少颗行星，地球位于哪一行？"
+QUESTION = "请按系统规则处理输入材料。"
 
 # SDK 的调试日志会包含完整的请求体和图片。
 logging.getLogger("openai._base_client").setLevel(logging.WARNING)

@@ -228,10 +228,10 @@ GET /api/subjects/english/daily-summary""".splitlines()
         {"Sec-Fetch-Site": "same-site"},
         {"Sec-Fetch-Site": "cross-site"},
         {"Referer": "http://127.0.0.1:18765.evil.test/"},
-        {"X-Xiaoxiao-Request": "0"},
     ],
 )
 def test_rejected_sources(bad, monkeypatch):
+    """验证三个接口都拒绝无效来源。"""
     with local_client() as c:
         with monkeypatch.context() as scoped:
             scoped.setattr(
@@ -247,6 +247,7 @@ def test_rejected_sources(bad, monkeypatch):
 
 
 def test_browser_boundary():
+    """检查实际回环地址、上传标记和跨站预检。"""
     with local_client(host="192.0.2.1") as c:
         checked(c.get(QUERY, headers={"X-Forwarded-For": "127.0.0.1"}), 403)
         checked(c.get(IDENTIFY, headers={"X-Forwarded-For": "127.0.0.1"}), 403)
@@ -257,9 +258,14 @@ def test_browser_boundary():
         save(c, pic(), 403)
         del c.headers["x-xiaoxiao-request"]
         checked(c.get(QUERY), 403)
-        checked(c.get(IDENTIFY), 403)
         c.headers["Origin"] = ORIGIN
         save(c, pic(), 403)
+        for markers in [
+            [("X-Xiaoxiao-Request", "0")],
+            [("X-Xiaoxiao-Request", "1")] * 2,
+        ]:
+            checked(c.get(QUERY, headers=markers), 403)
+            checked(c.post(URL, headers=markers), 403)
         c.headers["Origin"] = "https://example.org"
         save(c, pic(), 403)
         checked(c.get(QUERY), 403)
@@ -593,11 +599,15 @@ def recognition(monkeypatch):
 
 
 def test_identification_rejected_before_io(recognition):
+    """所有拒绝分支必须先于密钥、图片、传输和 SDK 访问。"""
     with local_client(host="192.0.2.1") as remote:
+        remote.headers.clear()
         checked(remote.get(IDENTIFY), 403)
     with local_client() as c:
         save(c, pic())
         assert recent(c)[1] == [pic()]
+        checked(c.get(IDENTIFY, headers={"Sec-Fetch-Dest": "image"}), 403)
+        c.headers.clear()
         for header, value in [
             ("Purpose", "prefetch"),
             ("Sec-Purpose", "prefetch;prerender"),
@@ -605,25 +615,76 @@ def test_identification_rejected_before_io(recognition):
             ("X-Purpose", "preview"),
             ("X-Middleware-Prefetch", "1"),
             ("Sec-Fetch-Mode", "navigate"),
+            ("Sec-Fetch-Mode", "no-cors"),
+            ("Sec-Fetch-Mode", "cors, no-cors"),
+            ("Sec-Fetch-Dest", "image"),
+            ("Sec-Fetch-Dest", "script"),
+            ("Sec-Fetch-Dest", "iframe"),
+            ("Sec-Fetch-Dest", "document"),
+            ("Sec-Fetch-Dest", "empty, image"),
+            ("Sec-Fetch-User", "?1"),
+            ("Sec-Fetch-Site", "none"),
+            ("Sec-Fetch-Site", "same-site"),
+            ("Sec-Fetch-Site", "cross-site"),
+            ("Origin", "https://example.org"),
+            ("Referer", "https://example.org/"),
+            ("Host", "127.0.0.1:18766"),
         ]:
             checked(c.get(IDENTIFY, headers={header: value}), 403)
+        for name, valid, invalid in [
+            ("Host", "127.0.0.1:18765", "example.org"),
+            ("Origin", ORIGIN, "null"),
+            ("Referer", ORIGIN + "/", "https://example.org/"),
+            ("Sec-Fetch-Site", "same-origin", "cross-site"),
+            ("Sec-Fetch-Mode", "cors", "no-cors"),
+            ("Sec-Fetch-Dest", "empty", "image"),
+        ]:
+            for values in [(valid, valid), (valid, invalid), (invalid, valid)]:
+                headers = [(name, values[0]), (name.lower(), values[1])]
+                checked(c.get(IDENTIFY, headers=headers), 403)
         checked(c.get(IDENTIFY + "?model=other&path=x&text=y"), 400)
         checked(c.request("GET", IDENTIFY, content=b"not allowed"), 400)
         checked(c.get(IDENTIFY, headers={"Origin": "null"}), 403)
         checked(c.get(IDENTIFY, headers={"Host": "example.org:18765"}), 403)
-        checked(c.get(IDENTIFY, headers=[("X-Xiaoxiao-Request", "1")] * 2), 403)
-        checked(c.get(IDENTIFY, headers=[("Origin", ORIGIN)] * 2), 403)
-        del c.headers["x-xiaoxiao-request"]
-        checked(c.get(IDENTIFY), 403)
     recognition.getenv.assert_not_called()
     recognition.read_bytes.assert_not_called()
     recognition.transport.assert_not_called()
     recognition.OpenAI.assert_not_called()
+    recognition.client.responses.create.assert_not_called()
     recognition.client.close.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"X-Xiaoxiao-Request": "1"},
+        {"X-Xiaoxiao-Request": "0"},
+        {
+            "Sec-Fetch-Site": "same-origin",
+            "Sec-Fetch-Dest": "empty",
+            "Sec-Fetch-Mode": "cors",
+            "Referer": ORIGIN + "/",
+        },
+        {"Sec-Fetch-Mode": "same-origin", "Origin": ORIGIN},
+    ],
+)
+def test_identification_without_required_marker(recognition, headers):
+    """无标记和旧客户端都可显式识别，标记值不再参与判断。"""
+    create = recognition.client.responses.create
+    create.return_value = SimpleNamespace(output_text="  结果\n")
+    with local_client() as c:
+        c.headers.clear()
+        assert (
+            checked(c.get(IDENTIFY, headers=headers), 200).content
+            == "  结果\n".encode()
+        )
+    create.assert_called_once()
 
 
 @pytest.mark.parametrize("origin", [True, False])
 def test_identification_text_and_messages(recognition, origin):
+    """逐项核对 SDK 收到的系统原文、图片和指令，以及响应字节。"""
     output = "  \n<答案>地球\\frac{1}{2}</答案>\r\n\t "
     with local_client() as c:
         loop_thread = c.portal.call(get_ident)
@@ -670,7 +731,7 @@ def test_identification_text_and_messages(recognition, origin):
                     },
                     {
                         "type": "input_text",
-                        "text": "根据图片，表格中列出了多少颗行星，地球位于哪一行？",
+                        "text": "请按系统规则处理输入材料。",
                     },
                 ],
             },
