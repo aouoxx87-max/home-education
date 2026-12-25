@@ -3,13 +3,11 @@ import json
 import socket
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from email import policy
 from email.parser import BytesParser
 from io import BytesIO
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from threading import Event, Thread, current_thread
+from threading import Barrier, Thread
 from unittest.mock import Mock
 
 import pytest
@@ -51,7 +49,6 @@ def login(c):
     r = c.post("/api/session", json={"account": "star", "password": "123456"})
     assert r.status_code == 200
     assert all(cookie.path == "/" for cookie in c.cookies.jar)
-    return hashlib.sha256(c.cookies["paper_library"].encode()).hexdigest()
 
 
 def pic(fmt="PNG", color="red", **opts):
@@ -116,7 +113,6 @@ def test_original_upload_openapi_contract():
         assert op["operationId"] == operation_id
         assert [(p["in"], p["name"]) for p in op["parameters"]] == [
             ("cookie", SESSION_COOKIE),
-            ("cookie", LIBRARY_COOKIE),
         ]
         assert set(op["responses"]) == {status, "422"}
         assert "requestBody" not in op
@@ -127,75 +123,130 @@ def denied(c):
     checked(c.post(URL, content=b"invalid form"), 401)
 
 
-def test_session_before_binding(tmp_path, monkeypatch):
+def test_session_required_before_parsing(monkeypatch):
+    with TestClient(app) as c:
+        denied(c)
+        login(c)
+        c.delete("/api/session")
+        denied(c)
+        login(c)
+        monkeypatch.setattr(service, "monotonic", lambda: float("inf"))
+        denied(c)
+
+
+def test_shared_across_sessions_without_library_cookie(tmp_path):
     with TestClient(app) as a, TestClient(app) as b:
-        denied(a)
         login(a)
         login(b)
-        a.cookies.set(
-            "paper_library",
-            b.cookies["paper_library"],
-            domain="testserver.local",
-            path="/",
-        )
-        denied(a)
-        monkeypatch.setattr(service, "monotonic", lambda: float("inf"))
-        denied(b)
+        assert a.cookies[SESSION_COOKIE] != b.cookies[SESSION_COOKIE]
+        assert a.cookies[LIBRARY_COOKIE] != b.cookies[LIBRARY_COOKIE]
+        first, second = pic(), pic(color="blue")
+        save(a, first)
+        assert recent(b)[1] == [first]
+        del b.cookies[LIBRARY_COOKIE]
+        save(b, second)
+        assert recent(a) == recent(b)
+        assert recent(a)[1] == [second, first]
+        assert b.get("/api/subjects/math/papers").status_code == 401
         assert not (tmp_path / "originals").exists()
 
 
-def test_isolation_bytes_order_retention_and_restart(tmp_path):
+def test_bytes_order_retention_and_restart(tmp_path):
     exif = Image.Exif()
     exif[274] = 6
     exif[270] = "synthetic orientation fixture"
     blobs = [pic(), pic(color=(2, 5, 7, 0)), pic("JPEG", exif=exif), pic(color="teal")]
-    with TestClient(app) as a, TestClient(app) as b:
-        owner = login(a)
-        assert recent(a) == ([], [])
-        assert not (tmp_path / "originals").exists()
-        for key, data in enumerate(blobs, 1):
-            saved = save(a, data).json()
-            assert saved["question_id"] == key
-            assert {k: v for k, v in recent(a)[0][0].items() if k != "image"} == saved
-        path = tmp_path / "originals" / (owner + ".sqlite3")
-        with storage.database_at(path) as db:
+    with TestClient(app) as c:
+        login(c)
+        assert recent(c) == ([], [])
+        receipts = [save(c, data).json() for data in blobs]
+        assert [r["question_id"] for r in receipts] == [1, 2, 3, 4]
+        with storage.database() as db:
             assert [
-                x[1] for x in db.execute("PRAGMA table_info(t_original_question)")
-            ] == ["question_id", "image", "create_time"]
+                x[1:3] for x in db.execute("PRAGMA table_info(t_original_question)")
+            ] == [
+                ("question_id", "INTEGER"),
+                ("image", "BLOB"),
+                ("create_time", "TEXT"),
+            ]
             assert [
-                x[0]
-                for x in db.execute(
-                    "SELECT image FROM t_original_question ORDER BY question_id"
-                )
-            ] == blobs
+                x[2:4]
+                for x in db.execute("PRAGMA index_xinfo(original_recent)")
+                if x[5]
+            ] == [("create_time", 1), ("question_id", 1)]
+            rows = db.execute(
+                "SELECT question_id, image, create_time FROM t_original_question ORDER BY question_id"
+            ).fetchall()
+            assert [r["image"] for r in rows] == blobs
+            assert [
+                {
+                    "question_id": r["question_id"],
+                    "create_time": r["create_time"].replace(" ", "T") + "Z",
+                }
+                for r in rows
+            ] == receipts
             db.execute(
                 "UPDATE t_original_question SET create_time='2025-01-01 00:00:00'"
             )
-        items, images = recent(a)
+        items, images = recent(c)
         assert [i["question_id"] for i in items] == [4, 3, 2]
+        assert all(i["create_time"] == "2025-01-01T00:00:00Z" for i in items)
         assert images == blobs[3:0:-1]
-        assert login(b) != owner
-        assert recent(b) == ([], [])
-        save(b, pic(color="green"))
-        assert len(recent(b)[0]) == 1
-        assert recent(a)[1] == images
-        a.delete("/api/session")
-        denied(a)
-        assert login(a) == owner
-        assert recent(a)[1] == images
-        jar = dict(a.cookies)
-        a.cookies.clear()
-        assert login(a) != owner and recent(a) == ([], [])
-    service.end_session(jar["session"])  # process restart loses in-memory sessions
     with TestClient(app) as reboot:
-        reboot.cookies.set(
-            "paper_library", jar["paper_library"], domain="testserver.local", path="/"
-        )
-        assert login(reboot) == owner
-        assert recent(reboot)[1] == images
+        login(reboot)
+        assert recent(reboot) == (items, images)
         with storage.database() as db:
+            assert (
+                db.execute("SELECT count(*) FROM t_original_question").fetchone()[0]
+                == 4
+            )
             assert db.execute("SELECT count(*) FROM papers").fetchone()[0] == 0
             assert db.execute("SELECT count(*) FROM bank_questions").fetchone()[0] == 0
+        assert list(tmp_path.iterdir()) == [tmp_path / "vision.sqlite3"]
+
+
+def test_upgrade_preserves_papers_and_ignores_private_originals(tmp_path, monkeypatch):
+    library = "synthetic-library"
+    owner = hashlib.sha256(library.encode()).hexdigest()
+    storage.initialize()
+    with storage.database() as db:
+        # 在合成库中还原升级前的表结构。
+        db.execute("DROP TABLE t_original_question")
+        db.execute(
+            """INSERT INTO papers(id,owner,digest,name,size,rotation,stage)
+            VALUES('old',?,'digest','old.png',100,0,'ready')""",
+            (owner,),
+        )
+    main = tmp_path / "vision.sqlite3"
+    inode = main.stat().st_ino
+    legacy = tmp_path / "originals" / f"{owner}.sqlite3"
+    legacy.parent.mkdir()
+    with closing(sqlite3.connect(legacy)) as db, db:
+        db.execute("""CREATE TABLE t_original_question(question_id INTEGER PRIMARY KEY,
+            image BLOB NOT NULL, create_time TEXT DEFAULT CURRENT_TIMESTAMP)""")
+        db.execute("INSERT INTO t_original_question(image) VALUES(?)", (pic(),))
+    before = legacy.read_bytes()
+    connect = sqlite3.connect
+
+    def main_only(path, **kwargs):
+        assert path == main
+        return connect(path, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", main_only)
+    with TestClient(app) as a, TestClient(app) as b:
+        a.cookies.set(LIBRARY_COOKIE, library, domain="testserver.local", path="/")
+        login(a)
+        login(b)
+        assert recent(a) == ([], [])
+        shared = pic(color="blue")
+        save(a, shared)
+        assert recent(b)[1] == [shared]
+        papers_url = "/api/subjects/math/papers"
+        assert [p["id"] for p in a.get(papers_url).json()] == ["old"]
+        assert b.get(papers_url).json() == []
+    assert main.stat().st_ino == inode
+    assert list(legacy.parent.iterdir()) == [legacy]
+    assert legacy.read_bytes() == before
 
 
 @pytest.mark.parametrize("kind", ["apng-default", "text-crc"])
@@ -211,7 +262,7 @@ def test_png_integrity(kind):
         assert recent(c)[1] == [good]
 
 
-def test_jpeg_scan_integrity(tmp_path):
+def test_jpeg_scan_integrity():
     from original_samples import sample
 
     with TestClient(app) as c:
@@ -224,7 +275,7 @@ def test_jpeg_scan_integrity(tmp_path):
             assert recent(c)[1][0] == data
 
 
-def test_form_format_and_limits(tmp_path):
+def test_form_format_and_limits():
     with TestClient(app) as c:
         login(c)
         png = pic()
@@ -253,7 +304,7 @@ def test_form_format_and_limits(tmp_path):
         exact = png.ljust(upload_service.LIMIT, b"\0")
         save(c, exact + b"\0", 413)
         save(c, exact + bytes(128 * 1024), 413)
-        assert not (tmp_path / "originals").exists()
+        assert recent(c) == ([], [])
         save(c, exact)
         assert recent(c)[1] == [exact]
 
@@ -292,244 +343,53 @@ def test_upload_closes_only_parsed_forms(monkeypatch):
         assert len(closed) == 5
 
 
-def test_storage_failure_is_not_an_empty_library(tmp_path):
-    (tmp_path / "originals").write_bytes(b"not a directory")
-    with TestClient(app) as c:
-        login(c)
-        assert str(tmp_path) not in checked(c.get(QUERY), 500).text
-        assert str(tmp_path) not in save(c, pic(), 500).text
-
-
-def test_first_commit_failure_does_not_publish(tmp_path, monkeypatch):
-    with TestClient(app) as c:
-        owner = login(c)
-
-        @contextmanager
-        def fail_before_commit(path, **kwargs):
-            with storage.database_at(path, **kwargs) as db:
-                yield db
-                raise sqlite3.OperationalError("simulated transaction failure")
-
-        with monkeypatch.context() as m:
-            m.setattr(upload_dao, "database_at", fail_before_commit)
-            save(c, pic(), 500)
-        assert recent(c) == ([], [])
-        assert save(c, pic()).json()["question_id"] == 1
-        assert list((tmp_path / "originals").iterdir()) == [
-            upload_service.path_for(owner)
-        ]
-
-
-def intercept_staging_cleanup(monkeypatch, parent, observe):
-    original = TemporaryDirectory._rmtree
-
-    def rmtree(name, *args, **kwargs):
-        staging = Path(name)
-        if staging.parent == parent:
-            observe(staging)
-        return original(name, *args, **kwargs)
-
-    monkeypatch.setattr(TemporaryDirectory, "_rmtree", staticmethod(rmtree))
-
-
-def stored_records(path):
-    with storage.database_at(path, readonly=True) as db:
-        return [
-            ({"question_id": key, "create_time": created.replace(" ", "T") + "Z"}, data)
-            for key, created, data in db.execute(
-                "SELECT question_id,create_time,image FROM t_original_question ORDER BY question_id"
-            )
-        ]
-
-
-def assert_records(c, path, records):
-    assert stored_records(path) == records
-    items, blobs = recent(c)
-    assert [
-        ({"question_id": i["question_id"], "create_time": i["create_time"]}, blob)
-        for i, blob in zip(items, blobs, strict=True)
-    ] == records[::-1]
-
-
-def test_cleanup_error_after_first_publish(monkeypatch):
-    with TestClient(app) as c:
-        path = upload_service.path_for(login(c))
-        other = path.parent / ".creating-other-test"
-        other.mkdir(parents=True)
-        marker = other / "marker"
-        marker.write_bytes(b"independent staging")
-        attempts = []
-
-        def fail(staging):
-            attempts.append(staging)
-            raise OSError("simulated cleanup failure")
-
-        intercept_staging_cleanup(monkeypatch, path.parent, fail)
-        data = pic()
-        response = c.post(URL, files={"image": ("first.png", data)})
-        assert recent(c)[1] == [data]  # The link and commit already happened.
-        receipt = checked(response, 201).json()
-        assert receipt["question_id"] == 1
-        assert_records(c, path, [(receipt, data)])
-        assert len(attempts) == 1 and attempts[0] != other
-        assert marker.read_bytes() == b"independent staging"
-
-
-def test_publish_failure_with_cleanup_error(monkeypatch):
-    with TestClient(app) as c:
-        path = upload_service.path_for(login(c))
-
-        def fail_cleanup(staging):
-            raise OSError("simulated cleanup failure")
-
-        def fail_link(self, candidate):
-            assert self == path and candidate.parent.parent == path.parent
-            raise OSError("simulated publish failure")
-
-        with monkeypatch.context() as m:
-            intercept_staging_cleanup(m, path.parent, fail_cleanup)
-            m.setattr(Path, "hardlink_to", fail_link)
-            save(c, pic(), 500)
-            with pytest.raises(OSError, match="simulated publish failure"):
-                upload_service.store(path, BytesIO(pic()))
-        assert not path.exists()
-        assert recent(c) == ([], [])
-        assert save(c, pic()).json()["question_id"] == 1
-
-
-@pytest.mark.parametrize(
-    "role,append_failure", [("winner", False), ("loser", False), ("loser", True)]
-)
-def test_cleanup_during_publish_race(monkeypatch, role, append_failure):
+def test_concurrent_first_writes(monkeypatch):
     with TestClient(app) as a, TestClient(app) as b:
-        path = upload_service.path_for(login(a))
-        b.cookies.update(a.cookies)
-        fast, slow = pic(color="blue"), pic(color="green")
-        ready, resume = Event(), Event()
-        roles, observations, results = {}, [], []
-        insert = upload_dao.insert_original
-
-        def insert_with_gate(target, data, *, initialize=False):
-            if append_failure and target == path and data == slow:
-                raise sqlite3.OperationalError("simulated append failure")
-            receipt = insert(target, data, initialize=initialize)
-            if initialize:
-                roles[target.parent] = "loser" if data == slow else "winner"
-                if data == slow:
-                    ready.set()
-                    assert resume.wait(10)
-            return receipt
-
-        def cleanup(staging):
-            if roles[staging] == role:
-                observations.append(
-                    [receipt["question_id"] for receipt, _ in stored_records(path)]
-                )
-                raise OSError("simulated cleanup failure")
-
-        monkeypatch.setattr(upload_dao, "insert_original", insert_with_gate)
-        intercept_staging_cleanup(monkeypatch, path.parent, cleanup)
-        thread = Thread(
-            target=lambda: results.append(
-                b.post(URL, files={"image": ("slow.png", slow)})
-            )
-        )
-        thread.start()
-        try:
-            assert ready.wait(5)
-            winner = a.post(URL, files={"image": ("fast.png", fast)})
-            assert recent(a)[1] == [fast]
-        finally:
-            resume.set()
-            thread.join(10)
-        assert not thread.is_alive() and len(results) == 1
-        first = checked(winner, 201).json()
-        assert first["question_id"] == 1
-        records = [(first, fast)]
-        if append_failure:
-            checked(results[0], 500)
-        else:
-            second = checked(results[0], 201).json()
-            assert second["question_id"] == 2
-            records.append((second, slow))
-        assert_records(a, path, records)
-        assert observations == (
-            [[1]] if role == "winner" or append_failure else [[1, 2]]
-        )
-
-
-def test_damaged_existing_library_is_preserved():
-    with TestClient(app) as c:
-        owner = login(c)
-        path = upload_service.path_for(owner)
-        path.parent.mkdir()
-        with storage.database_at(path) as db:
-            db.execute("CREATE TABLE unrelated(value TEXT)")
-        before = path.read_bytes()
-        checked(c.get(QUERY), 500)
-        save(c, pic(), 500)
-        assert path.read_bytes() == before
-
-
-@pytest.mark.parametrize("rollback", [True, False])
-def test_concurrent_initialization(monkeypatch, rollback):
-
-    with TestClient(app) as c:
-        path = upload_service.path_for(login(c))
-        paused, resume = Event(), Event()
-        result = []
-        slow, fast = pic(color="green"), pic(color="blue")
+        login(a)
+        login(b)
+        gate = Barrier(2, timeout=5)
 
         @contextmanager
-        def hold_before_commit(path, **kwargs):
-            with storage.database_at(path, **kwargs) as db:
+        def simultaneous_writes():
+            with storage.database() as db:
+                gate.wait()
                 yield db
-                if (
-                    current_thread().name == "paused-initializer"
-                    and not paused.is_set()
-                ):
-                    paused.set()
-                    assert resume.wait(10)
-                    if rollback:
-                        raise sqlite3.OperationalError("simulated transaction failure")
 
-        def writer():
+        first, second = pic(), pic(color="blue")
+        results = []
+        with monkeypatch.context() as scoped:
+            scoped.setattr(upload_dao, "database", simultaneous_writes)
+            thread = Thread(target=lambda: results.append(save(a, first).json()))
+            thread.start()
             try:
-                result.append(upload_service.store(path, BytesIO(slow))["question_id"])
-            except sqlite3.OperationalError:
-                result.append("rollback")
-
-        monkeypatch.setattr(upload_dao, "database_at", hold_before_commit)
-        thread = Thread(target=writer, name="paused-initializer")
-        thread.start()
-        try:
-            assert paused.wait(5)
-            assert recent(c) == ([], [])
-            assert save(c, fast).json()["question_id"] == 1
-            assert recent(c)[1] == [fast]
-        finally:
-            resume.set()
-            thread.join(5)
+                receipt = save(b, second).json()
+            finally:
+                thread.join(10)
         assert not thread.is_alive()
-        assert result == (["rollback"] if rollback else [2])
-        assert recent(c)[1] == ([fast] if rollback else [slow, fast])
-        assert list(path.parent.iterdir()) == [path]
+        images = {results[0]["question_id"]: first, receipt["question_id"]: second}
+        assert sorted(images) == [1, 2]
+        assert recent(a)[1] == [images[2], images[1]]
 
 
-def test_storage_failure_rolls_back(tmp_path, monkeypatch):
+@pytest.mark.parametrize("existing", [False, True])
+def test_storage_failure_rolls_back(tmp_path, monkeypatch, existing):
     with TestClient(app) as c:
         login(c)
-        first = pic()
-        save(c, first)
+        if existing:
+            save(c, pic())
+        before = recent(c)
 
         @contextmanager
-        def fail_commit(path, **kwargs):
-            with storage.database_at(path, **kwargs) as db:
+        def fail_commit():
+            with storage.database() as db:
                 yield db
-                raise sqlite3.OperationalError(f"injected error at {path}")
+                raise sqlite3.OperationalError(f"injected error at {tmp_path}")
 
         with monkeypatch.context() as scoped:
-            scoped.setattr(upload_dao, "database_at", fail_commit)
+            scoped.setattr(upload_dao, "database", fail_commit)
             assert str(tmp_path) not in save(c, pic(color="green"), 500).text
             assert str(tmp_path) not in checked(c.get(QUERY), 500).text
-        assert recent(c)[1] == [first]
+        assert recent(c) == before
+        assert save(c, pic(color="blue")).json()["question_id"] == (
+            2 if existing else 1
+        )

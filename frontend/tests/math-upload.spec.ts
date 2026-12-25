@@ -1,10 +1,24 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test as base, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { isolatedServer } from './isolated-server'
+
+// 截图跨会话共享，每个用例需要自己的空主库。
+const test = base.extend<{server: Awaited<ReturnType<typeof isolatedServer>>}>({
+  server: async ({}, use) => {
+    const server = await isolatedServer(false)
+    try {
+      await use(server)
+    } finally {
+      await server.stop()
+      rmSync(server.dir, {recursive:true, force:true})
+    }
+  },
+})
+test.use({baseURL: async ({server}, use) => use(server.url)})
 
 const query = '**/math/upload/query', post = '**/math/upload'
 const cards = (page: Page) => page.locator('.original-grid article')
@@ -59,6 +73,8 @@ test('按钮、拖入和粘贴只预览；无效替换保留，保存写锁与�
     return route.continue()
   })
   await watchUrls(page); await login(page)
+  await expect(page.getByText('上传后，其他已登录用户也能看到这张截图。')).toBeVisible()
+  await expect(page.getByText(/请先遮挡姓名、学校等个人信息/)).toBeVisible()
   await expect(page.getByText('暂无上传记录')).toBeVisible()
   const input = page.getByLabel('错题截图'), file = await png(page)
   await page.route(post, async route => { posts++; await route.continue() })
@@ -118,7 +134,7 @@ test('按钮、拖入和粘贴只预览；无效替换保留，保存写锁与�
   await page.getByRole('link',{name:/返回历史错题/}).click(); await expect.poll(() => urlCount(page)).toBe(0)
 })
 
-test('失败、结果不明与已保存后刷新失败分别处理；仅主动重试，401 释放私有图', async ({page}) => {
+test('失败、结果不明与已保存后刷新失败分别处理；仅主动重试，401 释放图片', async ({page}) => {
   let posts = 0, reads = 0
   page.on('request', r => {const p = new URL(r.url()).pathname; if (p === '/math/upload') posts++; if (p.endsWith('/upload/query')) reads++})
   await watchUrls(page)
@@ -315,7 +331,7 @@ test('残缺扫描 JPEG 不替换，完整渐进、重启标记、CMYK 及 EXIF 
   await save(page).click(); await expect(cards(page)).toHaveCount(1); expect(posts).toBe(1)
 })
 
-test('库视图交替：同编号同秒仍取当前文件并释放旧弹层', async ({page}) => {
+test('刷新清单时同编号同秒仍取当前文件并释放旧弹层', async ({page}) => {
   await watchUrls(page)
   let generation = 0, release!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })
@@ -347,21 +363,24 @@ test('库视图交替：同编号同秒仍取当前文件并释放旧弹层', as
   await expect(pending(page)).toHaveAttribute('src', local!)
 })
 
-test('实际重启后须重新登录，同库 Cookie 保留原图', async ({page}) => {
-  const server = await isolatedServer(false)
+test('不同浏览器会话共享原图，重启后须重新登录且无需旧 Cookie', async ({page, browser, server}) => {
+  await login(page)
+  const file = await png(page)
+  await page.getByLabel('错题截图').setInputFiles(file); await save(page).click()
+  await expect(cards(page)).toHaveCount(1)
+  const other = await browser.newPage()
   try {
-    await login(page, server.url + '/')
-    const file = await png(page)
-    await page.getByLabel('错题截图').setInputFiles(file); await save(page).click()
-    await expect(cards(page)).toHaveCount(1)
-    await server.restart()
-    await page.getByRole('button',{name:'刷新最近上传'}).click()
-    await expect(page.getByText('登录已过期，请重新登录')).toBeVisible()
-    await page.getByRole('button',{name:'一键体验'}).click(); await expect(cards(page)).toHaveCount(1)
-    const bytes = await cards(page).locator('img').evaluate(async (im: HTMLImageElement) =>
+    await login(other, server.url + '/')
+    await expect(cards(other)).toHaveCount(1)
+    const bytes = await cards(other).locator('img').evaluate(async (im: HTMLImageElement) =>
       Array.from(new Uint8Array(await (await fetch(im.src)).arrayBuffer())))
     expect(Buffer.from(bytes)).toEqual(file.buffer)
-  } finally { await server.stop(); rmSync(server.dir, {recursive:true,force:true}) }
+  } finally { await other.close() }
+  await server.restart()
+  await page.getByRole('button',{name:'刷新最近上传'}).click()
+  await expect(page.getByText('登录已过期，请重新登录')).toBeVisible()
+  await page.context().clearCookies()
+  await page.getByRole('button',{name:'一键体验'}).click(); await expect(cards(page)).toHaveCount(1)
 })
 
 test('Vite 同源代理会话、截图保存与 multipart 回看', async ({page, baseURL}) => {

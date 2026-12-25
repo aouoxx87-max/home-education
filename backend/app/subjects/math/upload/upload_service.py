@@ -1,8 +1,6 @@
 import json
-import re
 from collections.abc import AsyncIterable, Iterator
 from io import BytesIO
-from pathlib import Path
 from secrets import token_hex
 from struct import error as StructError
 from typing import BinaryIO
@@ -12,8 +10,6 @@ from simplejpeg import decode_jpeg
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
-
-from app.subjects.math.papers.storage import root
 
 from . import upload_dao
 from .entity import OriginalQuestion
@@ -28,12 +24,6 @@ class UploadError(Exception):
         super().__init__(detail)
         self.status_code = status_code
         self.detail = detail
-
-
-def path_for(owner: str) -> Path:
-    if not re.fullmatch(r"[0-9a-f]{64}", owner):
-        raise UploadError(401, "截图库凭证无效，请重新登录")
-    return root() / "originals" / (owner + ".sqlite3")
 
 
 def read_image(file: BinaryIO) -> bytes:
@@ -84,14 +74,13 @@ def metadata(row: OriginalQuestion) -> dict[str, int | str]:
     }
 
 
-def store(path: Path, file: BinaryIO) -> dict[str, int | str]:
-    return metadata(upload_dao.save_original(path, read_image(file)))
+def store(file: BinaryIO) -> dict[str, int | str]:
+    return metadata(upload_dao.save_original(read_image(file)))
 
 
 async def save_upload(
-    owner: str, headers: Headers, stream: AsyncIterable[bytes]
+    headers: Headers, stream: AsyncIterable[bytes]
 ) -> dict[str, int | str]:
-    path = path_for(owner)
     if (
         headers.get("content-type", "").partition(";")[0].strip().lower()
         != "multipart/form-data"
@@ -119,14 +108,14 @@ async def save_upload(
         file = form.get("image")
         if not isinstance(file, UploadFile):
             raise UploadError(422, "仅可提交一个 image 文件字段")
-        return await run_in_threadpool(store, path, file.file)
+        return await run_in_threadpool(store, file.file)
     finally:
         if form is not None:
             await form.close()
 
 
-def query_recent(owner: str) -> tuple[str, Iterator[bytes]]:
-    return encode_recent(upload_dao.query_recent(path_for(owner)))
+def query_recent() -> tuple[str, Iterator[bytes]]:
+    return encode_recent(upload_dao.query_recent())
 
 
 def encode_recent(rows: list[OriginalQuestion]) -> tuple[str, Iterator[bytes]]:

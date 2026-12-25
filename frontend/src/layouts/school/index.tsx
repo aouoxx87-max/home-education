@@ -181,7 +181,7 @@ export function SchoolLayout({ student, onLogout, onExpired, error }: Props) {
           <p>
             {student.name} · {student.grade} · 体验账号
           </p>
-          <p className="profile-note">数学上传的题目和作答记录保存在本机专属试卷库中。</p>
+          <p className="profile-note">数学错题截图由所有已登录用户共享。历史试卷、错题和作答记录仍按浏览器的试卷库隔离。</p>
           {error && <p role="alert">{error}</p>}
           <button className="primary" onClick={onLogout}>
             <LogOut size={18} />

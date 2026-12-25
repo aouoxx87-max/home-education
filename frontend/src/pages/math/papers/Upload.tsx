@@ -122,7 +122,7 @@ export function Upload() {
     try {
       const next = await queryOriginals(ctrl.signal)
       if (ctrl.signal.aborted) return
-      // Library-local IDs and timestamps are not identities across requests.
+      // 刷新只关闭旧清单的预览，保留尚未上传的图片。
       setZoom(current => current?.recent ? undefined : current)
       setRecent(next)
       setState(next.length ? 'ready' : 'empty')
@@ -192,7 +192,7 @@ export function Upload() {
     <section className="paper sheet upload" onDragOver={e => { e.preventDefault(); if (!saving) setDragging(true) }}
       onDragLeave={() => setDragging(false)} onDrop={e => { e.preventDefault(); void choose(Array.from(e.dataTransfer.files)) }}>
       <h1>上传错题截图</h1>
-      <p>请先遮挡姓名、学校等个人信息。截图按原样保存，不会进行识别。</p>
+      <p><strong>上传后，其他已登录用户也能看到这张截图。</strong>请先遮挡姓名、学校等个人信息。截图按原样保存，不会进行识别。</p>
       <input ref={input} type="file" hidden accept="image/jpeg,image/png" aria-label="错题截图" disabled={saving}
         onChange={e => { void choose(Array.from(e.target.files ?? [])); e.target.value = '' }} />
       <button className={'dropzone' + (dragging ? ' over' : '')} disabled={saving} onClick={() => input.current?.click()}>

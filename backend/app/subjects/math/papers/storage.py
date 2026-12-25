@@ -17,16 +17,11 @@ def root() -> Path:
 
 
 @contextmanager
-def database_at(path: Path, *, readonly=False):
-    target = path.absolute().as_uri() + "?mode=ro" if readonly else path
-    with closing(sqlite3.connect(target, uri=readonly, timeout=10)) as db, db:
+def database():
+    with closing(sqlite3.connect(root() / "vision.sqlite3", timeout=10)) as db, db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         yield db
-
-
-def database():
-    return database_at(root() / "vision.sqlite3")
 
 
 def initialize():
@@ -44,6 +39,11 @@ def initialize():
             CREATE TABLE IF NOT EXISTS alternatives(paper TEXT REFERENCES papers(id),attempt INTEGER,
             ordinal INTEGER, question_id TEXT, editor TEXT,PRIMARY KEY(paper,attempt,ordinal));""")
         db.executescript(bank.SCHEMA)
+        db.execute("""CREATE TABLE IF NOT EXISTS t_original_question(
+            question_id INTEGER PRIMARY KEY AUTOINCREMENT, image BLOB NOT NULL,
+            create_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        db.execute("""CREATE INDEX IF NOT EXISTS original_recent
+            ON t_original_question(create_time DESC, question_id DESC)""")
         db.execute(
             "UPDATE papers SET stage='failed',error_code='interrupted',error='识别中断，不会自动重传，请核对后重试' WHERE stage NOT IN ('ready','failed')"
         )
