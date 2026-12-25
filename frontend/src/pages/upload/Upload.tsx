@@ -3,7 +3,6 @@ import {
   ClipboardPaste,
   CloudUpload,
   Expand,
-  Eye,
   Image,
   Info,
   Monitor,
@@ -181,10 +180,6 @@ export function Upload() {
   const selectFile = () => input.current?.click()
   return (
     <main className="upload">
-      <p className="sharing">
-        <Eye size={17} />
-        所有能打开本页的人都可以查看最近 3 张原图。上传前，请先遮挡姓名、学校等个人信息。
-      </p>
       <div className="narrow">
         <section className="hero">
           <h1>上传错题截图</h1>

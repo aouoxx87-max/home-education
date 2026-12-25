@@ -98,10 +98,8 @@ test('按钮、拖入和粘贴只预览；无效替换保留，保存写锁与�
   })
   await watchUrls(page)
   await openUpload(page)
-  await expect(page.locator('.sharing')).toBeVisible()
-  await expect(page.locator('.upload p').first()).toHaveText(
-    '所有能打开本页的人都可以查看最近 3 张原图。上传前，请先遮挡姓名、学校等个人信息。',
-  )
+  await expect(page.locator('.sharing, .lucide-eye')).toHaveCount(0)
+  await expect(page.getByText(/所有能打开本页的人|请先遮挡姓名、学校/)).toHaveCount(0)
   await expect(page.getByText('暂无上传记录')).toBeVisible()
   const input = page.getByLabel('错题截图'),
     file = await png(page)
@@ -836,6 +834,10 @@ test('四菜单仅上传页请求原图，刷新、前进后退及旧地址保�
     /个人信息资料|登录|错题总数|待订正|试用示例|同学|重置演示/,
   )
   expect(await page.context().cookies()).toHaveLength(0)
+  const gap = await page.locator('.hero').evaluate((hero) =>
+    hero.getBoundingClientRect().top - document.querySelector('header')!.getBoundingClientRect().bottom,
+  )
+  expect(gap).toBe(29)
   for (const [selector, width, height] of [
     ['header', 1360, 65],
     ['.hero', 832, 132],
