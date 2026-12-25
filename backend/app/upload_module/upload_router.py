@@ -5,7 +5,8 @@ from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.routing import APIRoute
 from starlette.concurrency import run_in_threadpool
 
-from . import llm_identifucation, upload_service
+from . import upload_service
+from .llm_identifucation import PictureRecognizer
 
 
 class UploadRoute(APIRoute):
@@ -53,8 +54,10 @@ def query_recent():
 
 @router.get("/picture/identifucation", response_class=PlainTextResponse)
 async def identify_picture(request: Request) -> PlainTextResponse:
+    """仅在访问检查通过后，在线程池执行本次识别。"""
     await validate_identification_request(request)
-    text = await run_in_threadpool(llm_identifucation.identify_picture)
+    recognizer: PictureRecognizer = request.state.recognizer
+    text = await run_in_threadpool(recognizer.identify_picture)
     return PlainTextResponse(text, headers={"X-Content-Type-Options": "nosniff"})
 
 

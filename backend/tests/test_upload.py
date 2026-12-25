@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from email import policy
 from email.parser import BytesParser
 from io import BytesIO
-from threading import Barrier, Thread, get_ident
+from threading import Barrier, Event, Thread, get_ident
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
@@ -22,8 +22,8 @@ from starlette.formparsers import MultiPartException
 from app.main import app, create_app
 from app.upload_module import llm_identifucation as llm
 from app.upload_module import upload_dao, upload_service
-from app.upload_module.identification_system_prompt import system_prompt
 from app.upload_module.llm_identifucation import IMAGE_PATH
+from app.upload_module.system_prompt import system_prompt
 from app.upload_module.upload_dao import database
 
 ORIGIN = "http://127.0.0.1:18765"
@@ -61,6 +61,7 @@ def offline(monkeypatch, tmp_path):
     monkeypatch.setattr(llm, "os", SimpleNamespace(getenv=forbidden))
     monkeypatch.setattr(llm, "IMAGE_PATH", SimpleNamespace(read_bytes=forbidden))
     monkeypatch.setattr(llm, "OpenAI", forbidden)
+    monkeypatch.setattr(llm, "DefaultHttpxClient", forbidden)
 
 
 def pic(fmt="PNG", color="red", **opts):
@@ -583,7 +584,7 @@ def recognition(monkeypatch):
     fake = MagicMock()
     fake.getenv.return_value = "synthetic-key"
     fake.read_bytes.return_value = pic()
-    fake.client = fake.OpenAI.return_value.__enter__.return_value
+    fake.client = fake.OpenAI.return_value
     monkeypatch.setattr(llm, "os", fake)
     monkeypatch.setattr(llm, "IMAGE_PATH", fake)
     monkeypatch.setattr(llm, "OpenAI", fake.OpenAI)
@@ -592,7 +593,11 @@ def recognition(monkeypatch):
 
 
 def test_identification_rejected_before_io(recognition):
+    with local_client(host="192.0.2.1") as remote:
+        checked(remote.get(IDENTIFY), 403)
     with local_client() as c:
+        save(c, pic())
+        assert recent(c)[1] == [pic()]
         for header, value in [
             ("Purpose", "prefetch"),
             ("Sec-Purpose", "prefetch;prerender"),
@@ -614,6 +619,7 @@ def test_identification_rejected_before_io(recognition):
     recognition.read_bytes.assert_not_called()
     recognition.transport.assert_not_called()
     recognition.OpenAI.assert_not_called()
+    recognition.client.close.assert_not_called()
 
 
 @pytest.mark.parametrize("origin", [True, False])
@@ -646,7 +652,7 @@ def test_identification_text_and_messages(recognition, origin):
         max_retries=0,
         http_client=recognition.transport.return_value,
     )
-    recognition.OpenAI.return_value.__exit__.assert_called_once()
+    recognition.client.close.assert_called_once_with()
     assert hashlib.sha256(system_prompt.encode()).hexdigest() == (
         "c9e58566a327d1cd1ba7c570773df26cf21f3612026c9d74f74b004707eba2f7"
     )
@@ -670,6 +676,92 @@ def test_identification_text_and_messages(recognition, origin):
             },
         ],
     )
+
+
+def test_identification_concurrent_first_use(recognition, monkeypatch):
+    """让第二个请求在首次构造期间进入，并验证模型调用可以并行。"""
+    constructing, second_request = Event(), Event()
+    concurrent_calls = Barrier(2, timeout=5)
+    prepare = llm.PictureRecognizer.prepare_request
+
+    def prepare_request(self):
+        if constructing.is_set():
+            second_request.set()
+        return prepare(self)
+
+    def construct(**kwargs):
+        constructing.set()
+        assert second_request.wait(5)
+        return recognition.client
+
+    def respond(**kwargs):
+        concurrent_calls.wait()
+        return SimpleNamespace(output_text="并发识别")
+
+    monkeypatch.setattr(llm.PictureRecognizer, "prepare_request", prepare_request)
+    recognition.OpenAI.side_effect = construct
+    recognition.client.responses.create.side_effect = respond
+    with local_client() as c:
+        results = []
+        thread = Thread(target=lambda: results.append(c.get(IDENTIFY)))
+        thread.start()
+        try:
+            assert constructing.wait(5)
+            results.append(c.get(IDENTIFY))
+        finally:
+            thread.join(10)
+        assert not thread.is_alive()
+        assert [checked(r, 200).text for r in results] == ["并发识别"] * 2
+        recognition.client.close.assert_not_called()
+    recognition.getenv.assert_called_once_with("SEED_API_KEY")
+    recognition.transport.assert_called_once_with(follow_redirects=False)
+    recognition.OpenAI.assert_called_once()
+    assert recognition.read_bytes.call_count == 2
+    recognition.client.close.assert_called_once_with()
+
+
+def test_identification_reuse_and_shutdown(recognition):
+    """同一生命周期复用客户端，逐次读取图片，下一生命周期重新初始化。"""
+    first, second = recognition.client, MagicMock()
+    recognition.OpenAI.side_effect = [first, second]
+    first.responses.create.return_value = SimpleNamespace(output_text="第一轮")
+    second.responses.create.return_value = SimpleNamespace(output_text="第二轮")
+    with local_client() as c:
+        recognition.getenv.assert_not_called()
+        recognition.OpenAI.assert_not_called()
+        assert checked(c.get(IDENTIFY), 200).text == "第一轮"
+        recognition.read_bytes.return_value = pic(color="blue")
+        checked(c.get(IDENTIFY, headers={"Purpose": "prefetch"}), 403)
+        assert checked(c.get(IDENTIFY), 200).text == "第一轮"
+        recognition.getenv.assert_called_once_with("SEED_API_KEY")
+        recognition.OpenAI.assert_called_once()
+        assert recognition.read_bytes.call_count == 2
+        calls = first.responses.create.call_args_list
+        assert len(calls) == 2 and calls[0] != calls[1]
+        first.close.assert_not_called()
+    first.close.assert_called_once_with()
+    with local_client() as c:
+        assert checked(c.get(IDENTIFY), 200).text == "第二轮"
+        second.close.assert_not_called()
+    second.close.assert_called_once_with()
+    assert recognition.getenv.call_count == recognition.OpenAI.call_count == 2
+
+
+def test_identification_init_failure_can_retry(recognition):
+    """构造失败时释放传输层，允许下一次显式请求重试。"""
+    failed, active = Mock(), Mock()
+    recognition.transport.side_effect = [failed, active]
+    recognition.OpenAI.side_effect = [OpenAIError("synthetic-key"), recognition.client]
+    recognition.client.responses.create.return_value = SimpleNamespace(
+        output_text="成功"
+    )
+    with local_client() as c:
+        assert checked(c.get(IDENTIFY), 502).json() == {"detail": "识别服务请求失败"}
+        failed.close.assert_called_once_with()
+        recognition.client.responses.create.assert_not_called()
+        assert checked(c.get(IDENTIFY), 200).text == "成功"
+        active.close.assert_not_called()
+    recognition.client.close.assert_called_once_with()
 
 
 @pytest.mark.parametrize("key", [None, "", "   "])
@@ -720,7 +812,7 @@ def test_identification_upstream_failure(recognition, result, status, caplog):
     with local_client() as c:
         response = checked(c.get(IDENTIFY), status)
     create.assert_called_once()
-    recognition.OpenAI.return_value.__exit__.assert_called_once()
+    recognition.client.close.assert_called_once_with()
     for secret in [
         "synthetic-key",
         "private upstream details",

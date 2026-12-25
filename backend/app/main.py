@@ -1,5 +1,5 @@
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -7,13 +7,16 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.upload_module import upload_dao
+from app.upload_module.llm_identifucation import PictureRecognizer
 from app.upload_module.upload_router import router
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """初始化原图库，并在本次应用生命周期结束时释放识别客户端。"""
     upload_dao.initialize()
-    yield
+    with closing(PictureRecognizer()) as recognizer:
+        yield {"recognizer": recognizer}
 
 
 def create_app(dist: Path) -> FastAPI:
