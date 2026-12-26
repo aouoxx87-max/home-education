@@ -145,3 +145,13 @@ def delete_original(question_id: int) -> bool:
             ).rowcount
             == 1
         )
+
+
+def is_identifying(question_id: int) -> bool:
+    """在发起可选配图前只查原编号是否仍在识别中，不再读取图片。"""
+    with database() as db:
+        row = db.execute(
+            "SELECT 1 FROM t_original_question WHERE question_id=? AND status=1",
+            (question_id,),
+        ).fetchone()
+        return row is not None

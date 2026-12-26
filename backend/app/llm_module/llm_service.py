@@ -56,13 +56,15 @@ class PictureService:
             lambda: data_url(data, mime),
         )
 
-    def generate_picture(self, data: str) -> str:
-        """仅将题目详情附在用户指令后，保持绘图系统提示词独立。"""
+    def generate_picture(
+        self, data: str, *, upload: tuple[bytes, str] | None = None
+    ) -> str:
+        """按卡绘图仅使用指定原图，独立绘图接口仍使用固定图片。"""
         return self._run(
             "generate",
             picture_system_prompt.system_prompt,
             f"{QUESTION}题目详细内容为：{data}",
-            image_url,
+            image_url if upload is None else lambda: data_url(*upload),
         )
 
     def _run(

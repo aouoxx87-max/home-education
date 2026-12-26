@@ -1,5 +1,7 @@
 import json
+import logging
 from collections.abc import AsyncIterable, Iterator
+from dataclasses import replace
 from io import BytesIO
 from secrets import token_hex
 from struct import error as StructError
@@ -11,12 +13,15 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from app.llm_module.llm_service import PictureService
+from app.llm_module.figure import extract_figure
+from app.llm_module.llm_service import ModelError, PictureService
 from app.question_module import question_dao, question_service
+from app.question_module.question_model import Question
 
 from . import upload_dao
 from .upload_model import OriginalQuestion
 
+logger = logging.getLogger(__name__)
 LIMIT = 16 * 1024 * 1024
 PNG = b"\x89PNG\r\n\x1a\n"
 JPEG = b"\xff\xd8\xff"
@@ -176,7 +181,7 @@ def query_statuses() -> list[dict[str, int]]:
 
 
 def identify_original(question_id: int, pictures: PictureService) -> int:
-    """事务外识别，在同一短事务内完成原图状态更新和题目写入。"""
+    """事务外识别并按需配图，在同一短事务内完成原图状态更新和题目写入。"""
     claimed = upload_dao.claim(question_id)
     if claimed is None:
         raise UploadError(404, "题卡不存在")
@@ -188,6 +193,7 @@ def identify_original(question_id: int, pictures: PictureService) -> int:
         _, mime = image_type(claimed)
         context = pictures.identify_upload(claimed, mime)
         question = question_service.parse_question(question_id, context)
+        question = with_figure(question, claimed, mime, pictures)
         with upload_dao.database() as db:
             updated = upload_dao.finish(db, question_id, 2)
             if updated:
@@ -207,3 +213,27 @@ def delete_original(question_id: int) -> None:
     """删除指定题卡，重复删除按不存在处理。"""
     if not upload_dao.delete_original(question_id):
         raise UploadError(404, "题卡不存在")
+
+
+def with_figure(
+    question: Question, image: bytes, mime: str, pictures: PictureService
+) -> Question:
+    """仅为本次识别要求配图的题目绘制一次，配图失败仍保留文字。"""
+    if not any(
+        question_service.extract_tag(question.context, name) == "true"
+        for name in ("requires_image", "has_figure")
+    ):
+        logger.info("upload_figure skipped=not_requested")
+        return question
+    if not question.question_text:
+        logger.warning("upload_figure skipped=missing_question_text")
+        return question
+    if not upload_dao.is_identifying(question.origin_id):
+        raise UploadError(404, "题卡已删除")
+
+    try:
+        result = pictures.generate_picture(question.question_text, upload=(image, mime))
+    except ModelError as exc:
+        logger.warning("upload_figure skipped=model_error status=%d", exc.status_code)
+        return question
+    return replace(question, svg=extract_figure(result))

@@ -1,0 +1,82 @@
+import logging
+import re
+from xml.etree import ElementTree
+
+from app.question_module.question_service import extract_tag
+
+logger = logging.getLogger(__name__)
+
+SVG_NAMESPACE = "{http://www.w3.org/2000/svg}"
+SHAPES = {"line", "polyline", "polygon", "rect", "circle", "ellipse", "path", "text"}
+ELEMENTS = SHAPES | {"g", "defs", "marker", "tspan"}
+ATTRIBUTES = frozenset(
+    """id viewBox width height preserveAspectRatio x y x1 y1 x2 y2 dx dy
+    cx cy r rx ry d points transform opacity stroke stroke-width stroke-opacity
+    stroke-dasharray stroke-dashoffset stroke-linecap stroke-linejoin stroke-miterlimit
+    fill fill-opacity fill-rule color vector-effect font-family font-size font-style
+    font-weight text-anchor dominant-baseline alignment-baseline baseline-shift
+    textLength lengthAdjust letter-spacing rotate markerWidth markerHeight markerUnits
+    refX refY orient overflow marker-start marker-mid marker-end""".split()
+)
+
+
+def extract_figure(result: str) -> str | None:
+    """限定绘图回执中的单个 SVG，检查通过后返回原始文本。"""
+    if extract_tag(result, "has_figure") != "true":
+        logger.warning("upload_figure skipped=no_figure")
+        return None
+    svg = extract_tag(result, "figure_svg")
+    if (
+        not svg
+        or result.count("<figure_svg>") != 1
+        or result.count("</figure_svg>") != 1
+        or not svg.startswith("<svg")
+        or not svg.endswith("</svg>")
+    ):
+        logger.warning("upload_figure skipped=invalid_envelope")
+        return None
+
+    # 在解析前拒绝 DTD、实体声明和处理指令，避免展开或解析外部引用。
+    if any(token in svg for token in ("<!DOCTYPE", "<!ENTITY", "<![CDATA[", "<?", "\x00")):
+        logger.warning("upload_figure skipped=unsafe_xml")
+        return None
+    try:
+        root = ElementTree.fromstring(svg)
+    except (ElementTree.ParseError, UnicodeError):
+        logger.warning("upload_figure skipped=malformed_svg")
+        return None
+    if not safe_drawing(root):
+        logger.warning("upload_figure skipped=unsupported_svg")
+        return None
+    return svg
+
+
+def safe_drawing(root: ElementTree.Element) -> bool:
+    """只接受绘图协议中的静态图元和文本，拒绝脚本、外来命名空间和空图。"""
+    if root.tag not in ("svg", SVG_NAMESPACE + "svg"):
+        return False
+    namespace = root.tag.removesuffix("svg")
+    drawn = False
+    stack = [(root, False)]
+    while stack:
+        node, definition = stack.pop()
+        tag = node.tag.removeprefix(namespace)
+        if not node.tag.startswith(namespace) or (node is not root and tag not in ELEMENTS):
+            return False
+        if not all(safe_attribute(key, value) for key, value in node.items()):
+            return False
+        definition = definition or tag in ("defs", "marker")
+        if not definition and tag in SHAPES:
+            drawn = True
+        stack.extend((child, definition) for child in node)
+    return drawn
+
+
+def safe_attribute(name: str, value: str) -> bool:
+    """限制静态属性，资源引用只允许箭头标记指向本图的片段编号。"""
+    if name not in ATTRIBUTES:
+        return False
+    if name.startswith("marker-"):
+        return bool(re.fullmatch(r"none|url\(\s*#[\w.-]+\s*\)", value.strip()))
+    # 属性值已由 XML 解码，禁止 CSS 转义、注释和 URL。
+    return not re.search(r"url\s*\(|\\|/\*|@|:", value, re.IGNORECASE)
