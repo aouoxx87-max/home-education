@@ -1,3 +1,4 @@
+import fcntl
 import os
 import sqlite3
 from contextlib import closing, contextmanager
@@ -7,14 +8,29 @@ from .upload_model import OriginalQuestion
 
 
 def root() -> Path:
+    """定位私有原图目录。"""
     return Path(os.getenv("XINGYA_VISION_DIR", Path.home() / ".xingya" / "ark-vision"))
 
 
 @contextmanager
 def database():
+    """为一次读写提供独立连接并提交或回滚。"""
     with closing(sqlite3.connect(root() / "vision.sqlite3", timeout=10)) as db, db:
         db.row_factory = sqlite3.Row
         yield db
+
+
+@contextmanager
+def exclusive_storage():
+    """在服务期独占目录，防止另一进程启动时复位进行中的任务。"""
+    root().mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(root(), os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        initialize()
+        yield
+    finally:
+        os.close(fd)
 
 
 def initialize() -> None:
@@ -32,6 +48,7 @@ def initialize() -> None:
         db.execute("""CREATE INDEX IF NOT EXISTS original_recent
             ON t_original_question(create_time DESC, question_id DESC)""")
         check_index(db)
+        db.execute("UPDATE t_original_question SET status=0 WHERE status=1")
 
 
 def ensure_columns(db: sqlite3.Connection) -> None:
@@ -51,6 +68,7 @@ def ensure_columns(db: sqlite3.Connection) -> None:
 
 
 def check_index(db: sqlite3.Connection) -> None:
+    """核对最近上传索引的排序及唯一性。"""
     index = db.execute("""SELECT "unique",partial FROM pragma_index_list('t_original_question')
                           WHERE name='original_recent'""").fetchone()
     keys = [
@@ -73,10 +91,57 @@ def save_original(data: bytes) -> OriginalQuestion:
     return OriginalQuestion(question_id=key, image=data, **row)
 
 
+RECENT = "FROM t_original_question ORDER BY create_time DESC,question_id DESC LIMIT 6"
+
+
 def query_recent() -> list[OriginalQuestion]:
-    """按时间和主键倒序读取最近三张原图及其元数据。"""
+    """按时间和主键倒序读取最近六张原图及其元数据。"""
     with database() as db:
-        rows = db.execute("""SELECT question_id,create_time,image,status
-            FROM t_original_question
-            ORDER BY create_time DESC,question_id DESC LIMIT 3""")
+        rows = db.execute("SELECT question_id,create_time,image,status " + RECENT)
         return [OriginalQuestion(**row) for row in rows]
+
+
+def query_statuses() -> list[tuple[int, int]]:
+    """按相同顺序只读取编号和状态，不提取图片。"""
+    with database() as db:
+        rows = db.execute("SELECT question_id,status " + RECENT)
+        return [(key, status) for key, status in rows]
+
+
+def claim(question_id: int) -> bytes | int | None:
+    """原子认领并返回原图，未认领时返回已有状态或缺失。"""
+    with database() as db:
+        row = db.execute(
+            """UPDATE t_original_question SET status=1
+               WHERE question_id=? AND (status=0 OR status IS NULL) RETURNING image""",
+            (question_id,),
+        ).fetchone()
+        if row:
+            return row["image"]
+        current = db.execute(
+            "SELECT status FROM t_original_question WHERE question_id=?", (question_id,)
+        ).fetchone()
+        return current["status"] if current else None
+
+
+def finish(question_id: int, status: int) -> bool:
+    """只结束仍在识别的原记录，删除后不补写。"""
+    with database() as db:
+        return (
+            db.execute(
+                "UPDATE t_original_question SET status=? WHERE question_id=? AND status=1",
+                (status, question_id),
+            ).rowcount
+            == 1
+        )
+
+
+def delete_original(question_id: int) -> bool:
+    """按主键删除一张原图并报告是否命中。"""
+    with database() as db:
+        return (
+            db.execute(
+                "DELETE FROM t_original_question WHERE question_id=?", (question_id,)
+            ).rowcount
+            == 1
+        )

@@ -1,6 +1,7 @@
 import base64
 import logging
 import os
+from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
 from threading import Lock
@@ -42,7 +43,18 @@ class PictureService:
 
     def identify_picture(self) -> str:
         """按原试题提示词识别固定图片。"""
-        return self._run("identify", question_system_prompt.system_prompt, QUESTION)
+        return self._run(
+            "identify", question_system_prompt.system_prompt, QUESTION, image_url
+        )
+
+    def identify_upload(self, data: bytes, mime: str) -> None:
+        """只识别传入原图，丢弃模型原文。"""
+        self._run(
+            "identify",
+            question_system_prompt.system_prompt,
+            QUESTION,
+            lambda: data_url(data, mime),
+        )
 
     def generate_picture(self, data: str) -> str:
         """仅将题目详情附在用户指令后，保持绘图系统提示词独立。"""
@@ -50,6 +62,7 @@ class PictureService:
             "generate",
             picture_system_prompt.system_prompt,
             f"{QUESTION}题目详细内容为：{data}",
+            image_url,
         )
 
     def _run(
@@ -57,11 +70,12 @@ class PictureService:
         operation: Literal["identify", "generate"],
         system_prompt: str,
         instruction: str,
+        source: Callable[[], str],
     ) -> str:
         """执行一次模型请求，诊断记录仅含操作、超时阶段或上游状态以及耗时。"""
         started = monotonic()
         try:
-            client, url = self.prepare_request()
+            client, url = self.prepare_request(source)
             return request_text(client, url, system_prompt, instruction)
         except (APITimeoutError, TimeoutError) as exc:
             logger.warning(
@@ -89,15 +103,15 @@ class PictureService:
         ):
             raise ModelError(502, "识别服务请求失败") from None
 
-    def prepare_request(self) -> tuple[OpenAI, str]:
+    def prepare_request(self, source: Callable[[], str]) -> tuple[OpenAI, str]:
         """首次按密钥、图片、客户端的顺序初始化，后续只重读图片。"""
         with self._lock:
             if self.client is None:
                 key = api_key()
-                url = image_url()
+                url = source()
                 self.client = create_client(key)
                 return self.client, url
-        return self.client, image_url()
+        return self.client, source()
 
     def close(self) -> None:
         """应用停止接收请求后释放已创建的连接池。"""
@@ -149,8 +163,13 @@ def image_url() -> str:
         raise ModelError(500, "无法读取待识别图片") from None
     if not data:
         raise ModelError(500, "待识别图片为空")
+    return data_url(data, "image/png")
+
+
+def data_url(data: bytes, mime: str) -> str:
+    """以原始文件字节和实际类型构造模型图片输入。"""
     encoded = base64.b64encode(data).decode("utf-8")
-    return f"data:image/png;base64,{encoded}"
+    return f"data:{mime};base64,{encoded}"
 
 
 def request_text(client: OpenAI, url: str, system_prompt: str, instruction: str) -> str:

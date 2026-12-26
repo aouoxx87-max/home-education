@@ -11,6 +11,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
+from app.llm_module.llm_service import PictureService
+
 from . import upload_dao
 from .upload_model import OriginalQuestion
 
@@ -21,12 +23,14 @@ JPEG = b"\xff\xd8\xff"
 
 class UploadError(Exception):
     def __init__(self, status_code: int, detail: str):
+        """携带可公开的错误码和说明。"""
         super().__init__(detail)
         self.status_code = status_code
         self.detail = detail
 
 
 def read_image(file: BinaryIO) -> bytes:
+    """检查文件大小、帧数、像素和文件完整性。"""
     data = file.read(LIMIT + 1)
     if len(data) > LIMIT:
         raise UploadError(413, "图片不能超过 16 MiB")
@@ -68,6 +72,7 @@ def read_image(file: BinaryIO) -> bytes:
 
 
 def metadata(row: OriginalQuestion) -> dict[str, int | str]:
+    """统一返回编号和 UTC 秒级时间。"""
     return {
         "question_id": row.question_id,
         "create_time": row.create_time.replace(" ", "T") + "Z",
@@ -75,12 +80,14 @@ def metadata(row: OriginalQuestion) -> dict[str, int | str]:
 
 
 def store(file: BinaryIO) -> dict[str, int | str]:
+    """校验并保存一张原图。"""
     return metadata(upload_dao.save_original(read_image(file)))
 
 
 async def save_upload(
     headers: Headers, stream: AsyncIterable[bytes]
 ) -> dict[str, int | str]:
+    """流式解析单文件表单，确保释放临时文件。"""
     if (
         headers.get("content-type", "").partition(";")[0].strip().lower()
         != "multipart/form-data"
@@ -90,6 +97,7 @@ async def save_upload(
     # Bound spool usage even for chunked requests; allow ordinary multipart framing
     # in addition to the exact image limit checked by read_image.
     async def limited_stream():
+        """限制含分段边界的整个请求体。"""
         size = 0
         async for chunk in stream:
             size += len(chunk)
@@ -115,22 +123,19 @@ async def save_upload(
 
 
 def query_recent() -> tuple[str, Iterator[bytes]]:
+    """准备最近六张图片的分段响应。"""
     return encode_recent(upload_dao.query_recent())
 
 
 def encode_recent(rows: list[OriginalQuestion]) -> tuple[str, Iterator[bytes]]:
+    """以清单关联原始二进制分段。"""
     boundary = token_hex(24)
     items = []
     parts = []
     for row in rows:
         name = f"image_{row.question_id}"
-        items.append({**metadata(row), "image": name})
-        if row.image.startswith(PNG):
-            ext, mime = "png", "image/png"
-        elif row.image.startswith(JPEG):
-            ext, mime = "jpg", "image/jpeg"
-        else:
-            raise UploadError(500, "存储的图片无法读取")
+        items.append({**metadata(row), "image": name, "status": row.status or 0})
+        ext, mime = image_type(row.image)
         parts.extend(
             (
                 (
@@ -146,7 +151,50 @@ def encode_recent(rows: list[OriginalQuestion]) -> tuple[str, Iterator[bytes]]:
         + json.dumps(items)
         + "\r\n"
     ).encode()
-    # Send the BLOBs directly instead of joining another ~48 MiB response buffer.
+    # Send the BLOBs directly instead of joining another ~96 MiB response buffer.
     return "multipart/form-data; boundary=" + boundary, iter(
         [manifest, *parts, f"--{boundary}--\r\n".encode()]
     )
+
+
+def image_type(data: bytes) -> tuple[str, str]:
+    """按存储字节确定扩展名和 MIME 类型。"""
+    if data.startswith(PNG):
+        return "png", "image/png"
+    if data.startswith(JPEG):
+        return "jpg", "image/jpeg"
+    raise UploadError(500, "存储的图片无法读取")
+
+
+def query_statuses() -> list[dict[str, int]]:
+    """构造不含原图的轻量列表。"""
+    return [
+        {"question_id": key, "status": status or 0}
+        for key, status in upload_dao.query_statuses()
+    ]
+
+
+def identify_original(question_id: int, pictures: PictureService) -> int:
+    """认领提交后调用一次模型，无论成功或异常都条件结束本次识别。"""
+    claimed = upload_dao.claim(question_id)
+    if claimed is None:
+        raise UploadError(404, "题卡不存在")
+    if isinstance(claimed, int):
+        return claimed
+
+    status = 0
+    try:
+        _, mime = image_type(claimed)
+        pictures.identify_upload(claimed, mime)
+        status = 2
+    finally:
+        updated = upload_dao.finish(question_id, status)
+    if not updated:
+        raise UploadError(404, "题卡已删除")
+    return status
+
+
+def delete_original(question_id: int) -> None:
+    """删除指定题卡，重复删除按不存在处理。"""
+    if not upload_dao.delete_original(question_id):
+        raise UploadError(404, "题卡不存在")

@@ -20,6 +20,7 @@ export async function isolatedServer() {
         stdio: ['ignore', 'ignore', 'pipe'],
         env: {
           ...process.env,
+          SEED_API_KEY: '',
           XINGYA_VITE_PORT: vitePort ? String(vitePort) : '',
           XINGYA_VISION_DIR: dir,
         },

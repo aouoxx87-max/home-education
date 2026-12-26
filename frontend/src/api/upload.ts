@@ -1,4 +1,5 @@
-export type Original = { question_id: number; create_time: string; file: File }
+export type CardStatus = { question_id: number; status: 0 | 1 | 2 }
+export type Original = CardStatus & { create_time: string; file: File }
 const originals = '/upload'
 const options = {
   credentials: 'omit',
@@ -14,6 +15,7 @@ export class UnconfirmedUpload extends Error {
   }
 }
 
+/** 校验数据库编号和严格的 UTC 秒级时间。 */
 function validRecord(id: unknown, time: unknown) {
   if (
     typeof id !== 'number' ||
@@ -27,6 +29,7 @@ function validRecord(id: unknown, time: unknown) {
   return Number.isFinite(date.getTime()) && date.toISOString() === time.replace('Z', '.000Z')
 }
 
+/** 保存单图，回执不明时要求手动核对。 */
 export async function saveOriginal(file: File, signal: AbortSignal) {
   const body = new FormData()
   body.append('image', file)
@@ -55,6 +58,7 @@ export async function saveOriginal(file: File, signal: AbortSignal) {
     throw new UnconfirmedUpload()
 }
 
+/** 校验清单、原图字段及状态的一一对应关系。 */
 export async function queryOriginals(signal: AbortSignal): Promise<Original[]> {
   const response = await fetch(originals + '/query', {
     ...options,
@@ -66,23 +70,71 @@ export async function queryOriginals(signal: AbortSignal): Promise<Original[]> {
   const form = await response.formData()
   const manifest = form.get('items')
   if (typeof manifest !== 'string') throw new Error('缺少截图清单')
-  const items = JSON.parse(manifest)
-  if (!Array.isArray(items) || items.length > 3 || [...form.keys()].length !== items.length + 1)
-    throw new Error('截图清单无效')
-  const ids = new Set<number>()
-  return items.map(({ question_id, create_time, image }) => {
+  const items: (CardStatus & { image: string; create_time: string })[] = parseStatuses(JSON.parse(manifest))
+  if ([...form.keys()].length !== items.length + 1) throw new Error('截图清单无效')
+  return items.map(({ question_id, status, create_time, image }) => {
     const file = form.get(image)
     if (
       !validRecord(question_id, create_time) ||
       image !== `image_${question_id}` ||
-      ids.has(question_id) ||
       !(file instanceof File) ||
       !file.size ||
       !['image/jpeg', 'image/png'].includes(file.type)
     ) {
       throw new Error('截图记录不完整')
     }
-    ids.add(question_id)
-    return { question_id, create_time, file }
+    return { question_id, status, create_time, file }
   })
+}
+
+/** 两种响应共用编号范围、去重和状态校验。 */
+function parseStatuses(items: unknown) {
+  if (!Array.isArray(items) || items.length > 6) throw new Error('题卡清单无效')
+  const ids = new Set<number>()
+  for (const { question_id, status } of items) {
+    if (
+      !Number.isSafeInteger(question_id) ||
+      question_id < 1 ||
+      ids.has(question_id) ||
+      ![0, 1, 2].includes(status)
+    )
+      throw new Error('题卡状态无效')
+    ids.add(question_id)
+  }
+  return items
+}
+
+/** 只读取可见范围的状态，不下载原图。 */
+export async function queryStatuses(signal: AbortSignal): Promise<CardStatus[]> {
+  const response = await fetch(originals + '/query?status_only=1', {
+    ...options,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+  })
+  if (response.status !== 200) throw new Error('状态查询失败')
+  return parseStatuses(await response.json())
+}
+
+/** 主动识别一次，任何无效回执都需从状态查询确认。 */
+export async function identifyOriginal(id: number, signal: AbortSignal) {
+  const response = await fetch(originals + '/identify?id=' + id, {
+    ...options,
+    method: 'POST',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(310_000)]),
+  })
+  const item = await response.json()
+  if (
+    item?.question_id !== id ||
+    !((response.status === 200 && item.status === 2) || (response.status === 202 && item.status === 1))
+  )
+    throw new Error('识别结果待核对')
+}
+
+/** 仅接受指定题卡的删除成功回执。 */
+export async function deleteOriginal(id: number, signal: AbortSignal) {
+  const response = await fetch(originals + '/delete?id=' + id, {
+    ...options,
+    method: 'DELETE',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+  })
+  if (response.status !== 204) throw new Error('删除失败')
 }

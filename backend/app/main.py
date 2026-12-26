@@ -15,9 +15,8 @@ from app.upload_module.upload_router import router as upload_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """初始化原图库，并在本次应用生命周期结束时释放两个模型接口共享的客户端。"""
-    upload_dao.initialize()
-    with closing(PictureService()) as pictures:
+    """初始化原图库，并在本次应用生命周期结束时释放模型接口共享的客户端。"""
+    with upload_dao.exclusive_storage(), closing(PictureService()) as pictures:
         yield {"pictures": pictures}
 
 

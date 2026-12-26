@@ -2,7 +2,9 @@
 
 首页直接进入「上传错题」，无需账号。可选取或拖入单张 JPG / PNG，也可在页面粘贴图片。截屏时，Mac 按 Control+Shift+Command+4，Windows 按 Win+Shift+S，回到页面按 ⌘V 或 Ctrl+V 粘贴。只有点击「上传并保存」才会发送文件。
 
-**所有能打开本页的人都可以查看最近三张原图。** 本机不同使用者共享同一个库。原图及其元数据会完整保留，请先遮挡姓名、学校等个人信息。最近三张是展示范围，数据库保留全部历史。页面不识别、不裁剪、不自动收录。保存结果不明时先刷新并核对，避免重复上传。
+**所有能打开本页的人都可以查看最近六张原图、发起识别和删除题卡。** 本机不同使用者共享同一个库。原图及其元数据会完整保留，请先遮挡姓名、学校等个人信息。六张是展示上限，更早的记录仍然保留，删除后从历史记录补位。保存结果不明时先刷新并核对，避免重复上传。
+
+「错题截图」支持预览、替换、移除和确认保存。「试卷截图」暂未开放。点题卡图片可放大和切换，左上角圆圈 × 会直接删除该编号原图。**只有主动点击「题目识别」才会把对应原图发送到方舟，可能产生费用。** 删除不能撤回已发送的请求。页面不自动识别或建题库。
 
 「错题本」「练习与考试」「家长总结」暂未开放。四个入口分别使用 `#upload`、`#mistakes`、`#practice`、`#summary`。旧书签 `#math/upload`、历史详情和未知地址均回到上传页。旧的学科、试卷、登录和学习接口已移除。
 
@@ -14,16 +16,19 @@
 ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 ```
 
-仅在私有目录建立或复用 `vision.sqlite3` 的 `t_original_question` 和索引 `original_recent`。表中保存自增主键 `question_id INTEGER`、原始 `image BLOB`、默认 UTC `create_time TEXT` 和状态 `status BIGINT DEFAULT 0`。启动时仅为兼容的旧三列表追加状态列，保留已有状态和原图，不恢复任务，不修改旧卷或迁移旧私图库。发现旧 `papers.sqlite3`、不可读库或不兼容的原图结构时请检查目录与备份，勿重置数据库。直接运行后端未配置目录时默认使用 `~/.xingya/ark-vision`。私有目录应放在站点、开发目录和静态资源之外。
+仅在私有目录建立或复用 `vision.sqlite3` 的 `t_original_question` 和索引 `original_recent`。表中保存自增主键 `question_id INTEGER`、原始 `image BLOB`、默认 UTC `create_time TEXT` 和状态 `status BIGINT DEFAULT 0`。启动时仅为兼容的旧三列表追加状态列，保留原图。服务在整个生命周期使用 POSIX 目录锁独占原图目录，在接收请求前只把遗留的识别中状态 1 复位到 0，保留已完成状态 2，不自动重发，不修改旧卷或迁移旧私图库。发现旧 `papers.sqlite3`、不可读库或不兼容的原图结构时请检查目录与备份，勿重置数据库。直接运行后端未配置目录时默认使用 `~/.xingya/ark-vision`。私有目录应放在站点、开发目录和静态资源之外。
 
 ## 请求边界
 
-只使用回环监听及 `--no-proxy-headers`。Host 必须是实际监听端口上的 `127.0.0.1`、`localhost`、`ark-vision.localhost` 或 `[::1]`。仅 `POST /upload` 和 `GET /upload/query` 必须携带 `X-Xiaoxiao-Request: 1`。POST 必须带同源 Origin，GET 可省略，提供时须与协议、主机和端口完全一致。Sec-Fetch-Site 如存在必须为 same-origin。Referer 如存在须同源。不开 CORS，不支持跨站预检，不使用 Cookie 或会话。前端不携带凭据、不跟随重定向、不自动重发。以上措施限制浏览器跨站访问，无法防范能直接访问本机服务或文件的恶意进程。
+只使用回环监听及 `--no-proxy-headers`。Host 必须是实际监听端口上的 `127.0.0.1`、`localhost`、`ark-vision.localhost` 或 `[::1]`。所有 `/upload` 和 `/upload/*` 接口均须携带 `X-Xiaoxiao-Request: 1`。POST 和 DELETE 必须带同源 Origin，GET 可省略，提供时须与协议、主机和端口完全一致。Sec-Fetch-Site 如存在必须为 same-origin。Referer 如存在须同源。不开 CORS，不支持跨站预检，不使用 Cookie 或会话。前端不携带凭据、不跟随重定向、不自动重发。以上措施限制浏览器跨站访问，无法防范能直接访问本机服务或文件的恶意进程。
 
 | 请求 | 输入 | 成功响应 |
 | --- | --- | --- |
 | POST `/upload` | multipart/form-data，唯一文件字段 `image`，单帧 JPEG 或 PNG，最多 16 MiB、2400 万像素，含表单开销总限 16 MiB + 64 KiB | 201 JSON，正整数 `question_id` 和 UTC 秒级 `create_time`（以 Z 结尾） |
-| GET `/upload/query` | 无业务参数 | 200 multipart/form-data，文本 `items` 是 JSON 数组，每项含上述两字段和 `image`，对应名为 `image_<编号>` 的文件分段。空库为 `[]` |
+| GET `/upload/query` | 无业务参数 | 200 multipart/form-data，文本 `items` 是 JSON 数组，每项含上述两字段、数字 `status` 和 `image`，对应名为 `image_<编号>` 的文件分段。空库为 `[]` |
+| GET `/upload/query?status_only=1` | 仅指定此参数 | 200 JSON 数组，每项只有 `question_id` 和数字 `status`，不含图片 |
+| POST `/upload/identify?id=123` | 单个真实题卡编号，无请求体 | JSON 包含 `question_id` 和 `status`。识别中返回 202、状态 1，完成返回 200、状态 2 |
+| DELETE `/upload/delete?id=123` | 单个真实题卡编号，无请求体 | 204 空响应，可删除识别中的题卡 |
 | GET `/picture/identifucation` | 无查询参数、无请求体 | 200 `text/plain; charset=utf-8`，原样返回模型输出 |
 | GET `/picture/generate` | 仅一个必填字符串查询参数 `data`，无请求体 | 200 `text/plain; charset=utf-8`，包含 SVG 时仍为纯文本，不渲染或执行 |
 
@@ -53,7 +58,14 @@ curl --noproxy '*' --get --data-urlencode 'data=已知 A + B = 8，画出线段�
 
 ### 上传与回看
 
-上传查询按 `create_time DESC, question_id DESC LIMIT 3` 读取。成功和错误均使用 `Cache-Control: private, no-store`。错误返回 `detail`，来源拒绝 403，过大 413，格式不支持 415，内容或表单无效 422，存储故障 500。无旧路径别名或重定向。OpenAPI 可在进程内通过 `app.openapi()` 检查，未开放在线文档。
+上传查询按 `create_time DESC, question_id DESC LIMIT 6` 读取。成功和错误均使用 `Cache-Control: private, no-store`。错误返回 `detail`，来源拒绝 403，过大 413，格式不支持 415，内容或表单无效 422，存储故障 500。无旧路径别名或重定向。OpenAPI 可在进程内通过 `app.openapi()` 检查，未开放在线文档。
+
+按卡操作仅接受单个十进制正整数 `id`（无前导零，最大 9223372036854775807），多余参数或非空请求体返回 400，记录不存在或重复删除返回 404。查询时间使用 UTC，页面按浏览器本地时区展示。
+
+- 0 对应「题目识别」，历史 NULL 视为 0。短事务用 UPDATE RETURNING 将目标状态改为 1 并取原图。已在识别或已完成时直接返回现状。
+- 1 对应「识别中」。提交后按文件字节确定 JPEG 或 PNG，复用共享客户端与原试题提示词，事务外调用一次。不同编号可并行，上传识别不会读取固定桌面文件。
+- 2 对应「已完成」。成功只将同编号的 1 更新为 2，失败只将 1 复位为 0。记录已删除则放弃更新。模型文本不返回、不入库。缺少密钥返回 503，上游错误返回 502，超时返回 504。
+- 页面在可见且有识别在途或回执待核对时查询轻量状态，编号顺序变化再加载完整清单。回执不明不重发，先核对，失败后允许主动重试。
 
 ## 开发与回归
 
@@ -65,13 +77,13 @@ curl --noproxy '*' --get --data-urlencode 'data=已知 A + B = 8，画出线段�
 git diff --check
 ```
 
-开发时在两个终端分别运行以下命令。后端显式放行同一开发端口，Vite 只代理两条精确路径并保留浏览器的 Host 和 Origin。用 `http://127.0.0.1:5173/` 打开。正式启动脚本会清除开发端口。
+开发时在两个终端分别运行以下命令。后端显式放行同一开发端口，Vite 只代理四条上传模块的精确路径并保留浏览器的 Host 和 Origin。用 `http://127.0.0.1:5173/` 打开。正式启动脚本会清除开发端口。
 
 ```sh
 XINGYA_VISION_DIR="$(mktemp -d)" XINGYA_VITE_PORT=5173 backend/.venv/bin/python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 --no-access-log --no-proxy-headers
 BACKEND_PORT=8000 XINGYA_VITE_PORT=5173 npm --prefix frontend run dev
 ```
 
-- 后端检查实际路由、OpenAPI、旧路径无写入、访问限制、文件校验、并发与事务、三条排序和合成历史库重启兼容性。模型接口仅用模拟 SDK 和合成图片验证。
+- 后端检查实际路由、OpenAPI、旧路径无写入、访问限制、文件校验、并发与事务、六条排序和合成历史库重启兼容性。模型接口仅用模拟 SDK 和合成图片验证。
 - 前端检查类型与生产构建、真实 dist 和 Vite、菜单及请求次数、三种输入、放大与焦点、回执与竞态、跨浏览器共享及大图释放。
 - `docs/acceptance` 中的旧版识别记录、截图和校验和只用于追溯。

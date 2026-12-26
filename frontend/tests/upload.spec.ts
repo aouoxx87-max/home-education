@@ -28,7 +28,7 @@ const save = (page: Page) => page.getByRole('button', { name: '上传并保存' 
 
 async function openUpload(page: Page, url = '/') {
   await page.goto(url)
-  await expect(page.getByRole('heading', { name: '上传错题截图' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '上传错题或试卷截图' })).toBeVisible()
 }
 
 async function png(page: Page) {
@@ -82,7 +82,7 @@ async function watchUrls(page: Page) {
 }
 const urlCount = (page: Page) => page.evaluate(() => Object.keys(window.uploadUrls).length)
 
-test('按钮、拖入和粘贴只预览；无效替换保留，保存写锁与最近三张', async ({ page, baseURL }) => {
+test('按钮、拖入和粘贴只预览；无效替换保留，保存写锁与最近六张', async ({ page, baseURL }) => {
   let posts = 0
   const unexpected: string[] = []
   await page.context().route('**/*', (route) => {
@@ -169,20 +169,20 @@ test('按钮、拖入和粘贴只预览；无效替换保留，保存写锁与�
   await expect(pending(page)).toHaveCount(0)
   await expect(input).toHaveValue('')
   await expect(save(page)).toHaveCount(0)
-  for (let i = 2; i <= 4; i++) {
+  for (let i = 2; i <= 7; i++) {
     await input.setInputFiles(file)
     await save(page).click()
-    await expect(cards(page).first().locator('strong')).toHaveText(`编号 ${i}`)
-    await expect(cards(page)).toHaveCount(Math.min(i, 3))
+    await expect(cards(page).first().locator('strong')).toHaveText(`#${i}`)
+    await expect(cards(page)).toHaveCount(Math.min(i, 6))
   }
-  expect(await cards(page).locator('strong').allTextContents()).toEqual(['编号 4', '编号 3', '编号 2'])
+  expect(await cards(page).locator('strong').allTextContents()).toEqual(['#7', '#6', '#5', '#4', '#3', '#2'])
   const url = await cards(page).first().locator('img').getAttribute('src')
   await page.getByRole('button', { name: '刷新最近上传' }).click()
   await expect(page.getByRole('button', { name: '刷新最近上传' })).toBeEnabled()
   await expect(cards(page).first().locator('img')).not.toHaveAttribute('src', url!)
-  expect(posts).toBe(4)
+  expect(posts).toBe(7)
   expect(unexpected).toEqual([])
-  expect(await urlCount(page)).toBe(3)
+  expect(await urlCount(page)).toBe(6)
   await page.setViewportSize({ width: 390, height: 844 })
   expect(
     await page
@@ -192,7 +192,10 @@ test('按钮、拖入和粘贴只预览；无效替换保留，保存写锁与�
   await input.setInputFiles(file)
   await save(page).waitFor()
   await expect(pending(page)).toBeVisible()
-  await cards(page).first().getByRole('button').click()
+  await cards(page)
+    .first()
+    .getByRole('button', { name: /放大截图/ })
+    .click()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(pending(page)).toBeVisible()
@@ -287,9 +290,13 @@ test('保存后忽略迟到的旧查询；仍在弹层中的图延后释放', as
     { times: 1 },
   )
   await page.getByRole('button', { name: '刷新最近上传' }).click()
-  await cards(page).first().getByRole('button').click()
+  await cards(page)
+    .first()
+    .getByRole('button', { name: /放大截图/ })
+    .click()
   release()
-  await expect(cards(page)).toHaveCount(0)
+  await expect(page.locator('.recent [role=alert]')).toHaveText('最近上传加载失败')
+  await expect(cards(page)).toHaveCount(1)
   expect(await urlCount(page)).toBe(1)
   expect(
     await page
@@ -301,7 +308,9 @@ test('保存后忽略迟到的旧查询；仍在弹层中的图延后释放', as
       }),
   ).toBe(40)
   await page.getByRole('button', { name: '关闭' }).click()
-  expect(await urlCount(page)).toBe(0)
+  expect(await urlCount(page)).toBe(1)
+  await page.getByRole('link', { name: '练习与考试' }).click()
+  await expect.poll(() => urlCount(page)).toBe(0)
 })
 
 test('390 窄屏真实放大，横图及长图滚动可达末端', async ({ page }) => {
@@ -337,7 +346,9 @@ test('390 窄屏真实放大，横图及长图滚动可达末端', async ({ page
   const preview = await card.evaluate((im: HTMLImageElement) =>
     Math.min(im.clientWidth, (im.clientHeight * im.naturalWidth) / im.naturalHeight),
   )
-  await cards(page).getByRole('button').click()
+  await cards(page)
+    .getByRole('button', { name: /放大截图/ })
+    .click()
   const fit = (await full.boundingBox())!.width
   console.log('ZOOM fit/card', fit, preview)
   expect(fit).toBeGreaterThanOrEqual(preview)
@@ -601,7 +612,7 @@ test('刷新清单时同编号同秒仍取当前文件并释放旧弹层', async
     )
     const form = new FormData(),
       create_time = i < 2 ? '2026-01-01T00:00:00Z' : '2026-01-02T00:00:00Z'
-    form.append('items', JSON.stringify([{ question_id: 1, image: 'image_1', create_time }]))
+    form.append('items', JSON.stringify([{ question_id: 1, image: 'image_1', status: 0, create_time }]))
     form.append('image_1', new Blob([Buffer.from(b64, 'base64')], { type: 'image/png' }), 'sample.png')
     if (i === 1) await gate
     const r = new Response(form)
@@ -624,7 +635,9 @@ test('刷新清单时同编号同秒仍取当前文件并释放旧弹层', async
   const local = await pending(page).getAttribute('src'),
     refresh = page.getByRole('button', { name: '刷新最近上传' })
   await refresh.click()
-  await cards(page).getByRole('button').click()
+  await cards(page)
+    .getByRole('button', { name: /放大截图/ })
+    .click()
   release()
   await expect.poll(size).toEqual([330, 190])
   await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -782,7 +795,10 @@ test('近 3×16 MiB 真图在窄屏完整解码、复用及释放，输出本次
       expect(n).toBeLessThanOrEqual(16 * 1024 * 1024)
     }
     const loaded = await memory()
-    await cards(page).first().getByRole('button').click()
+    await cards(page)
+      .first()
+      .getByRole('button', { name: /放大截图/ })
+      .click()
     expect(await urlCount(page)).toBe(3)
     await page.keyboard.press('Escape')
     await page.screenshot({ path: info.outputPath('originals-narrow.png'), fullPage: true })
@@ -791,7 +807,7 @@ test('近 3×16 MiB 真图在窄屏完整解码、复用及释放，输出本次
       await page
         .locator('.original-grid')
         .evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length),
-    ).toBe(3)
+    ).toBe(2)
     await page.screenshot({ path: info.outputPath('originals-desktop.png'), fullPage: true })
     await page.getByRole('link', { name: '错题本', exact: true }).click()
     await expect.poll(() => urlCount(page)).toBe(0)
@@ -834,14 +850,18 @@ test('四菜单仅上传页请求原图，刷新、前进后退及旧地址保�
     /个人信息资料|登录|错题总数|待订正|试用示例|同学|重置演示/,
   )
   expect(await page.context().cookies()).toHaveLength(0)
-  const gap = await page.locator('.hero').evaluate((hero) =>
-    hero.getBoundingClientRect().top - document.querySelector('header')!.getBoundingClientRect().bottom,
-  )
-  expect(gap).toBe(29)
+  const gap = await page
+    .locator('.hero')
+    .evaluate(
+      (hero) =>
+        hero.getBoundingClientRect().top - document.querySelector('header')!.getBoundingClientRect().bottom,
+    )
+  expect(gap).toBe(28)
   for (const [selector, width, height] of [
-    ['header', 1360, 65],
-    ['.hero', 832, 132],
-    ['.drop', 832, 278],
+    ['header', 1360, 64],
+    ['.hero', 532, 126],
+    ['.composer', 532, 780],
+    ['.recent', 532, 780],
   ] as const) {
     const box = await page.locator(selector).boundingBox()
     expect(box?.width).toBe(width)
@@ -911,29 +931,23 @@ test('三种方式共用待传图，键盘放大关闭恢复焦点，浏览器�
   await openUpload(page)
   await expect(page.getByText('暂无上传记录')).toBeVisible()
   const file = await png(page)
-  for (const title of ['粘贴截图', '截屏上传']) {
-    await page.getByText(title).click()
-    await expect(page.locator('.shortcut')).toContainText(
-      title === '粘贴截图' ? 'Ctrl+V' : 'Control+Shift+Command+4',
-    )
-    if (title === '截屏上传') await expect(page.locator('.shortcut')).toContainText('Win+Shift+S')
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
-    const chooser = page.waitForEvent('filechooser')
-    await page.getByText('从文件选择图片').click()
-    await (await chooser).setFiles(file)
-    await expect(pending(page)).toBeVisible()
-    const src = await pending(page).getAttribute('src')
-    await page.getByRole('button', { name: '图片上传', exact: true }).click()
-    await expect(pending(page)).toHaveAttribute('src', src!)
-    const preview = page.getByRole('button', { name: '放大待上传截图' })
-    await preview.focus()
-    await page.keyboard.press('Enter')
-    await expect(page.getByRole('dialog')).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(preview).toBeFocused()
-    await page.getByText('移除').click()
-  }
-  await page.getByText('截屏上传').click()
+  await page.getByRole('button', { name: /试卷截图/ }).click()
+  await expect(page.getByText('试卷截图暂未开放')).toBeVisible()
+  await transfer(page, 'paste', [file.name], file.buffer)
+  await expect(pending(page)).toHaveCount(0)
+  await page.getByText('返回错题截图').click()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  await page.getByLabel('错题截图').setInputFiles(file)
+  await expect(pending(page)).toBeVisible()
+  await page.getByRole('button', { name: /试卷截图/ }).click()
+  await page.getByRole('button', { name: '错题截图', exact: true }).click()
+  const preview = page.getByRole('button', { name: '放大待上传截图' })
+  await preview.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(preview).toBeFocused()
+  await page.getByText('移除').click()
   await transfer(page, 'paste', [file.name], file.buffer)
   await expect(pending(page)).toBeVisible()
   expect(calls).toEqual(['GET /upload/query 1'])

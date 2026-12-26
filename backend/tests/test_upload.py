@@ -4,7 +4,7 @@ import json
 import socket
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from email import policy
 from email.parser import BytesParser
 from io import BytesIO
@@ -101,7 +101,7 @@ def recent(c):
     assert manifest.get_param("name", header="content-disposition") == "items"
     assert manifest.get_filename() is None
     items = json.loads(manifest.get_payload(decode=True))
-    assert len(parts) == len(items) <= 3
+    assert len(parts) == len(items) <= 6
     blobs = []
     for item, part in zip(items, parts, strict=True):
         assert (
@@ -109,6 +109,7 @@ def recent(c):
             == f"image_{item['question_id']}"
             == part.get_param("name", header="content-disposition")
         )
+        assert type(item["status"]) is int and item["status"] in (0, 1, 2)
         assert item["create_time"].endswith("Z") and "T" in item["create_time"]
         blobs.append(part.get_payload(decode=True))
         ext = "png" if blobs[-1].startswith(upload_service.PNG) else "jpg"
@@ -130,6 +131,8 @@ def test_routes_and_retired_paths(tmp_path, static):
     expected = [
         (URL, {"POST"}, "save_upload"),
         (QUERY, {"GET"}, "query_recent"),
+        ("/upload/identify", {"POST"}, "identify_original"),
+        ("/upload/delete", {"DELETE"}, "delete_original"),
         (IDENTIFY, {"GET"}, "identify_picture"),
         (GENERATE, {"GET"}, "generate_picture"),
     ]
@@ -142,6 +145,8 @@ def test_routes_and_retired_paths(tmp_path, static):
     assert {path: set(ops) for path, ops in paths.items()} == {
         URL: {"post"},
         QUERY: {"get"},
+        "/upload/identify": {"post"},
+        "/upload/delete": {"delete"},
         IDENTIFY: {"get"},
         GENERATE: {"get"},
     }
@@ -297,7 +302,7 @@ def test_browser_boundary():
         assert r.status_code in (403, 405)
         assert "access-control-allow-origin" not in r.headers
         assert r.headers["cache-control"] == "private, no-store"
-    with local_client() as a, local_client() as b:
+    with local_client() as a, closing(local_client()) as b:
         assert recent(a) == ([], [])
         a.headers.update(
             {
@@ -349,9 +354,9 @@ def test_bytes_order_retention_and_restart(tmp_path):
                 "UPDATE t_original_question SET create_time='2025-01-01 00:00:00'"
             )
         items, images = recent(c)
-        assert [i["question_id"] for i in items] == [4, 3, 2]
+        assert [i["question_id"] for i in items] == [4, 3, 2, 1]
         assert all(i["create_time"] == "2025-01-01T00:00:00Z" for i in items)
-        assert images == blobs[3:0:-1]
+        assert images == blobs[::-1]
     with local_client() as reboot:
         assert recent(reboot) == (items, images)
         with database() as db:
@@ -535,7 +540,7 @@ def test_upload_closes_only_parsed_forms(monkeypatch):
 
 
 def test_concurrent_first_writes(monkeypatch):
-    with local_client() as a, local_client() as b:
+    with local_client() as a, closing(local_client()) as b:
         gate = Barrier(2, timeout=5)
 
         @contextmanager
@@ -766,11 +771,11 @@ def test_concurrent_first_use(recognition, monkeypatch, second_path):
     concurrent_calls = Barrier(2, timeout=5)
     prepare = llm.PictureService.prepare_request
 
-    def prepare_request(self):
+    def prepare_request(self, source):
         """记录初始化未完成时进入的第二次请求。"""
         if constructing.is_set():
             second_request.set()
-        return prepare(self)
+        return prepare(self, source)
 
     def construct(**kwargs):
         """阻塞首次初始化，直到并发请求进入。"""
@@ -1092,3 +1097,147 @@ def test_generate_access_log_scope(recognition):
         checked(c.get(GENERATE + "?data=private&x=test"), 400)
         checked(c.get(GENERATE + "?data=private", headers={"Host": "invalid"}), 403)
     assert queries == [b"", b"", b""]
+
+
+CARD = "/upload/identify?id="
+DELETE = "/upload/delete?id="
+STATES = QUERY + "?status_only=1"
+
+
+def test_six_and_refill():
+    """同秒上传七张、删除中间一张、历史补位和轻量响应。"""
+    images = [pic(color=(n, 10, 20, 255)) for n in range(7)]
+    with local_client() as c:
+        for data in images:
+            save(c, data)
+        with database() as db:
+            db.execute(
+                "UPDATE t_original_question SET create_time='2026-01-01 00:00:00'"
+            )
+        assert recent(c)[1] == images[:0:-1]
+        states = checked(c.get(STATES), 200)
+        assert states.headers["content-type"] == "application/json"
+        assert states.json() == [
+            {"question_id": i, "status": 0} for i in range(7, 1, -1)
+        ]
+        checked(c.delete(DELETE + "4"), 204)
+        checked(c.delete(DELETE + "4"), 404)
+        checked(c.post(CARD + "4"), 404)
+        assert recent(c)[1] == [images[i - 1] for i in (7, 6, 5, 3, 2, 1)]
+
+
+@pytest.mark.parametrize("path,method", [(CARD, "POST"), (DELETE, "DELETE")])
+def test_card_guard(path, method):
+    """不允许 GET、非法编号、额外字段和跨源触发操作。"""
+    with local_client() as c:
+        save(c, pic())
+        assert c.get(path + "1").status_code in (404, 405)
+        for value in (
+            "",
+            "0",
+            "01",
+            "1.0",
+            "-1",
+            "1&id=1",
+            "1&x=2",
+            "%201",
+            "１",
+            str(2**63),
+        ):
+            checked(c.request(method, path + value), 400)
+        checked(c.request(method, path + "1", content=b"x"), 400)
+        for name, value in [
+            ("Host", "localhost:123"),
+            ("Origin", "null"),
+            ("X-Xiaoxiao-Request", "2"),
+            ("Sec-Fetch-Site", "cross-site"),
+        ]:
+            checked(c.request(method, path + "1", headers={name: value}), 403)
+        for name in ("Origin", "X-Xiaoxiao-Request"):
+            del c.headers[name]
+            checked(c.request(method, path + "1"), 403)
+            c.headers.update(HEADERS)
+        assert recent(c)[1] == [pic()]
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_delete_during_parallel_recognition(recognition, failure):
+    """模拟两张并行，验证认领防重、模型输入和删除后迟到的成功或失败。"""
+    entered, release = Event(), Event()
+    create = recognition.client.responses.create
+    png, jpg = pic(color="teal"), pic("JPEG")
+    urls = [
+        f"data:image/{kind};base64," + base64.b64encode(image).decode()
+        for kind, image in (("png", png), ("jpeg", jpg))
+    ]
+
+    def respond(**kwargs):
+        """挂起首张直至删除，让另一张先完成。"""
+        system, user = kwargs["input"]
+        assert system == {
+            "role": "system",
+            "content": question_system_prompt.system_prompt,
+        }
+        image, instruction = user["content"]
+        assert instruction == {"type": "input_text", "text": llm.QUESTION}
+        if image["image_url"] == urls[0]:
+            entered.set()
+            assert release.wait(10)
+            if failure:
+                raise OpenAIError("hidden")
+        else:
+            assert image["image_url"] == urls[1]
+        return SimpleNamespace(output_text="hidden", status="completed")
+
+    create.side_effect = respond
+    with local_client() as c:
+        save(c, png)
+        save(c, jpg)
+        results = []
+        thread = Thread(target=lambda: results.append(c.post(CARD + "1")))
+        thread.start()
+        try:
+            assert entered.wait(5)
+            assert [i["status"] for i in recent(c)[0]] == [0, 1]
+            assert checked(c.post(CARD + "1"), 202).json() == {
+                "question_id": 1,
+                "status": 1,
+            }
+            for _ in range(2):
+                assert checked(c.post(CARD + "2"), 200).json() == {
+                    "question_id": 2,
+                    "status": 2,
+                }
+            checked(c.delete(DELETE + "1"), 204)
+            assert save(c, pic()).json()["question_id"] == 3
+        finally:
+            release.set()
+            thread.join(10)
+        assert "hidden" not in checked(results[0], 502 if failure else 404).text
+        assert c.get(STATES).json() == [
+            {"question_id": 3, "status": 0},
+            {"question_id": 2, "status": 2},
+        ]
+        assert create.call_count == 2
+        recognition.read_bytes.assert_not_called()
+        recognition.OpenAI.assert_called_once()
+
+
+def test_retry_and_restart(recognition):
+    """失败允许主动重试，第二个进程不能清空在途任务，真正重启只复位 1。"""
+    create = recognition.client.responses.create
+    create.side_effect = [TimeoutError(), SimpleNamespace(output_text="ok")]
+    with local_client() as c:
+        save(c, pic())
+        checked(c.post(CARD + "1"), 504)
+        assert c.get(STATES).json()[0]["status"] == 0
+        checked(c.post(CARD + "1"), 200)
+        save(c, pic())
+        assert upload_dao.claim(2) == pic()
+        with pytest.raises(BlockingIOError), upload_dao.exclusive_storage():
+            pytest.fail("同目录重复启动")
+        assert [i["status"] for i in recent(c)[0]] == [1, 2]
+    with local_client() as reboot:
+        assert [i["status"] for i in recent(reboot)[0]] == [0, 2]
+    assert create.call_count == 2
+    recognition.read_bytes.assert_not_called()

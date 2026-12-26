@@ -31,7 +31,7 @@ export default defineConfig({
     ...local,
     port: Number(process.env.XINGYA_VITE_PORT ?? 5173),
     fs: { deny: ['.env', '.env.*', '*.{crt,pem,sqlite3,sqlite3-*}', '**/.git/**', '**/.vision-private/**'] },
-    proxy: { '^/upload(?:/query)?(?:[?]|$)': { target: backend, changeOrigin: false } },
+    proxy: { '^/upload(?:/(?:query|identify|delete))?(?:[?]|$)': { target: backend, changeOrigin: false } },
   },
   preview: local,
 })
