@@ -4,6 +4,8 @@ import sqlite3
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from app.llm_module import llm_dao
+
 from .upload_model import OriginalQuestion
 
 
@@ -34,7 +36,7 @@ def exclusive_storage():
 
 
 def initialize() -> None:
-    """在同一写事务中初始化原图表、升级旧表并校验索引。"""
+    """在同一事务初始化原图表和题目表，保留既有启动恢复规则。"""
     root().mkdir(mode=0o700, parents=True, exist_ok=True)
     if (root() / "papers.sqlite3").exists():
         raise RuntimeError("请使用独立目录，禁止访问或迁移旧试卷库")
@@ -48,6 +50,7 @@ def initialize() -> None:
         db.execute("""CREATE INDEX IF NOT EXISTS original_recent
             ON t_original_question(create_time DESC, question_id DESC)""")
         check_index(db)
+        llm_dao.initialize(db)
         db.execute("UPDATE t_original_question SET status=0 WHERE status=1")
 
 
@@ -124,16 +127,13 @@ def claim(question_id: int) -> bytes | int | None:
         return current["status"] if current else None
 
 
-def finish(question_id: int, status: int) -> bool:
-    """只结束仍在识别的原记录，删除后不补写。"""
-    with database() as db:
-        return (
-            db.execute(
-                "UPDATE t_original_question SET status=? WHERE question_id=? AND status=1",
-                (status, question_id),
-            ).rowcount
-            == 1
-        )
+def finish(db: sqlite3.Connection, question_id: int, status: int) -> bool:
+    """在调用方事务中仅更新仍在识别的原图，删除后不补写。"""
+    result = db.execute(
+        "UPDATE t_original_question SET status=? WHERE question_id=? AND status=1",
+        (status, question_id),
+    )
+    return result.rowcount == 1
 
 
 def delete_original(question_id: int) -> bool:

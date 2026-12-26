@@ -369,7 +369,7 @@ def test_bytes_order_retention_and_restart(tmp_path):
                 for row in db.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'"
                 )
-            } == {"sqlite_sequence", "t_original_question"}
+            } == {"sqlite_sequence", "t_original_question", "t_question"}
         assert list(tmp_path.iterdir()) == [tmp_path / "vision.sqlite3"]
 
 

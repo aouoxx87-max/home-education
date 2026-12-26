@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
+from app.llm_module import llm_dao
 from app.llm_module.llm_service import PictureService
 
 from . import upload_dao
@@ -175,23 +176,30 @@ def query_statuses() -> list[dict[str, int]]:
 
 
 def identify_original(question_id: int, pictures: PictureService) -> int:
-    """认领提交后调用一次模型，无论成功或异常都条件结束本次识别。"""
+    """事务外识别，在同一短事务内完成原图状态更新和题目写入。"""
     claimed = upload_dao.claim(question_id)
     if claimed is None:
         raise UploadError(404, "题卡不存在")
     if isinstance(claimed, int):
         return claimed
 
-    status = 0
+    committed = False
     try:
         _, mime = image_type(claimed)
-        pictures.identify_upload(claimed, mime)
-        status = 2
+        question = pictures.identify_upload(question_id, claimed, mime)
+        with upload_dao.database() as db:
+            updated = upload_dao.finish(db, question_id, 2)
+            if updated:
+                llm_dao.save_question(db, question)
+        committed = True
     finally:
-        updated = upload_dao.finish(question_id, status)
+        # 提交本身也可能失败，须等原事务回滚后再释放认领。
+        if not committed:
+            with upload_dao.database() as db:
+                upload_dao.finish(db, question_id, 0)
     if not updated:
         raise UploadError(404, "题卡已删除")
-    return status
+    return 2
 
 
 def delete_original(question_id: int) -> None:
