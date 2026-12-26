@@ -18,7 +18,6 @@ from openai import (
 )
 
 from . import picture_system_prompt, question_system_prompt
-from .llm_model import Question
 
 IMAGE_PATH = Path("/Users/bytedance/Desktop/应用题.png")
 QUESTION = "请按系统规则处理输入材料。"
@@ -48,19 +47,13 @@ class PictureService:
             "identify", question_system_prompt.system_prompt, QUESTION, image_url
         )
 
-    def identify_upload(self, origin_id: int, data: bytes, mime: str) -> Question:
-        """识别指定原图，保留完整输出并提取科目和知识点。"""
-        context = self._run(
+    def identify_upload(self, data: bytes, mime: str) -> str:
+        """识别指定原图，只返回完整的模型原文。"""
+        return self._run(
             "identify",
             question_system_prompt.system_prompt,
             QUESTION,
             lambda: data_url(data, mime),
-        )
-        return Question(
-            origin_id=origin_id,
-            subject=extract_tag(context, "subject"),
-            tags=extract_tag(context, "knowledge_points"),
-            context=context,
         )
 
     def generate_picture(self, data: str) -> str:
@@ -200,12 +193,3 @@ def request_text(client: OpenAI, url: str, system_prompt: str, instruction: str)
     if not isinstance(text, str) or not text.strip():
         raise ModelError(502, "识别服务未返回有效文本")
     return text
-
-
-def extract_tag(context: str, name: str) -> str | None:
-    """只读取成对标签间的文本，公式中的尖括号和 & 不要求符合 XML。"""
-    _, _, content = context.partition(f"<{name}>")
-    value, closing, _ = content.partition(f"</{name}>")
-    if not closing:
-        return None
-    return value.strip() or None

@@ -11,8 +11,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from app.llm_module import llm_dao
 from app.llm_module.llm_service import PictureService
+from app.question_module import question_dao, question_service
 
 from . import upload_dao
 from .upload_model import OriginalQuestion
@@ -186,11 +186,12 @@ def identify_original(question_id: int, pictures: PictureService) -> int:
     committed = False
     try:
         _, mime = image_type(claimed)
-        question = pictures.identify_upload(question_id, claimed, mime)
+        context = pictures.identify_upload(claimed, mime)
+        question = question_service.parse_question(question_id, context)
         with upload_dao.database() as db:
             updated = upload_dao.finish(db, question_id, 2)
             if updated:
-                llm_dao.save_question(db, question)
+                question_dao.save_question(db, question)
         committed = True
     finally:
         # 提交本身也可能失败，须等原事务回滚后再释放认领。

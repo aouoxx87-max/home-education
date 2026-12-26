@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from app.llm_module import llm_dao
+from app.question_module import question_service
 
 from .upload_model import OriginalQuestion
 
@@ -50,7 +50,7 @@ def initialize() -> None:
         db.execute("""CREATE INDEX IF NOT EXISTS original_recent
             ON t_original_question(create_time DESC, question_id DESC)""")
         check_index(db)
-        llm_dao.initialize(db)
+        question_service.initialize(db)
         db.execute("UPDATE t_original_question SET status=0 WHERE status=1")
 
 

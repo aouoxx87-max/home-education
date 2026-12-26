@@ -20,7 +20,7 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 
 ### 题目存储
 
-启动时在同一初始化事务中按需创建 `t_question`，已有表不重建、不覆盖。既有完成记录不会补录或重新识别。新表字段如下。
+`question_module` 负责解析和存储题目。启动时在原图库的同一初始化事务中按需创建 `t_question`，已有表只追加缺少的列，不重建。对已有题目，分批从保存的 `context` 补齐下表五个新字段中仍为 NULL 且可提取的值；不覆盖已有值，不改原文、来源、原图状态或时间。该迁移不调用模型，也不会为没有题目记录的已完成原图补造题目。
 
 | 字段 | SQLite 类型及用途 |
 | --- | --- |
@@ -31,8 +31,13 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 | `context` | TEXT NOT NULL，完整的模型输出文本，保留全部标签、空白、换行和反斜线 |
 | `svg` | TEXT，预留，当前为 NULL，不触发配图生成 |
 | `create_time`、`update_time` | TEXT，写入时均由 CURRENT_TIMESTAMP 生成 UTC 秒级时间 |
+| `difficulty_stars` | INTEGER，同名标签中的 1–5 单个数字；无效时为 NULL |
+| `sub_questions` | TEXT，同名标签中的合法 JSON 数组，包含 `[]`，保留数组原文及顺序；不是数组或 JSON 不合法时为 NULL |
+| `question_text` | TEXT，同名标签中的完整题干，含图示段落（若有） |
+| `answer_text` | TEXT，同名标签中的答案 |
+| `analysis` | TEXT，同名标签中的多段解析 |
 
-科目与标签分别取第一对对应标签中的多行文本，只去掉首尾空白，保留内部换行、标点和顺序。缺失、未闭合或空白字段写为 NULL。数学公式无需满足 XML 语法。模型原文作为不可信文本存储，不执行、不记入日志，不通过上传接口返回。固定图片的两个 GET 接口仍然只返回文本，不保存题目。
+各字段分别取第一对对应标签中的多行文本，只去掉首尾空白，保留内部换行、Markdown、标点和公式反斜杠。缺失、未闭合或空白字段写为 NULL，不影响其他字段或 `context`。数学公式无需满足 XML 语法。模型原文作为不可信文本存储，不执行、不记入日志，不通过上传接口返回。固定图片的两个 GET 接口仍然只返回文本，不保存题目。
 
 ## 请求边界
 

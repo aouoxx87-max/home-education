@@ -13,3 +13,8 @@ class Question:
     id: int | None = None
     create_time: str | None = None
     update_time: str | None = None
+    difficulty_stars: int | None = None
+    sub_questions: str | None = field(default=None, repr=False)
+    question_text: str | None = field(default=None, repr=False)
+    answer_text: str | None = field(default=None, repr=False)
+    analysis: str | None = field(default=None, repr=False)
