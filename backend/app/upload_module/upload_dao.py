@@ -18,6 +18,7 @@ def database():
 
 
 def initialize() -> None:
+    """在同一写事务中初始化原图表、升级旧表并校验索引。"""
     root().mkdir(mode=0o700, parents=True, exist_ok=True)
     if (root() / "papers.sqlite3").exists():
         raise RuntimeError("请使用独立目录，禁止访问或迁移旧试卷库")
@@ -25,22 +26,27 @@ def initialize() -> None:
         db.execute("BEGIN IMMEDIATE")
         db.execute("""CREATE TABLE IF NOT EXISTS t_original_question(
             question_id INTEGER PRIMARY KEY AUTOINCREMENT, image BLOB NOT NULL,
-            create_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
-        check_columns(db)
+            create_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            status BIGINT DEFAULT 0)""")
+        ensure_columns(db)
         db.execute("""CREATE INDEX IF NOT EXISTS original_recent
             ON t_original_question(create_time DESC, question_id DESC)""")
         check_index(db)
 
 
-def check_columns(db: sqlite3.Connection) -> None:
+def ensure_columns(db: sqlite3.Connection) -> None:
+    """仅为匹配旧结构的三列表补充状态列，拒绝其他不兼容结构。"""
     columns = [
-        tuple(row[1:]) for row in db.execute("PRAGMA table_info(t_original_question)")
+        tuple(row[1:]) for row in db.execute("PRAGMA table_xinfo(t_original_question)")
     ]
-    if columns != [
-        ("question_id", "INTEGER", 0, None, 1),
-        ("image", "BLOB", 1, None, 0),
-        ("create_time", "TEXT", 1, "CURRENT_TIMESTAMP", 0),
-    ]:
+    legacy = [
+        ("question_id", "INTEGER", 0, None, 1, 0),
+        ("image", "BLOB", 1, None, 0, 0),
+        ("create_time", "TEXT", 1, "CURRENT_TIMESTAMP", 0, 0),
+    ]
+    if columns == legacy:
+        db.execute("ALTER TABLE t_original_question ADD COLUMN status BIGINT DEFAULT 0")
+    elif columns != [*legacy, ("status", "BIGINT", 0, "0", 0, 0)]:
         raise RuntimeError("原图表结构不兼容，请检查已有数据库")
 
 
@@ -55,18 +61,22 @@ def check_index(db: sqlite3.Connection) -> None:
 
 
 def save_original(data: bytes) -> OriginalQuestion:
+    """保存原图并读取数据库生成的时间和默认状态。"""
     with database() as db:
         key = db.execute(
             "INSERT INTO t_original_question(image) VALUES (?)", (data,)
         ).lastrowid
-        created = db.execute(
-            "SELECT create_time FROM t_original_question WHERE question_id=?", (key,)
-        ).fetchone()[0]
-    return OriginalQuestion(question_id=key, image=data, create_time=created)
+        row = db.execute(
+            "SELECT create_time,status FROM t_original_question WHERE question_id=?",
+            (key,),
+        ).fetchone()
+    return OriginalQuestion(question_id=key, image=data, **row)
 
 
 def query_recent() -> list[OriginalQuestion]:
+    """按时间和主键倒序读取最近三张原图及其元数据。"""
     with database() as db:
-        rows = db.execute("""SELECT question_id,create_time,image FROM t_original_question
+        rows = db.execute("""SELECT question_id,create_time,image,status
+            FROM t_original_question
             ORDER BY create_time DESC,question_id DESC LIMIT 3""")
         return [OriginalQuestion(**row) for row in rows]

@@ -14,7 +14,7 @@
 ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 ```
 
-仅在私有目录建立或复用 `vision.sqlite3` 的 `t_original_question` 和索引 `original_recent`。三列为自增主键 `question_id INTEGER`、原始 `image BLOB`、默认 UTC `create_time TEXT`。启动不恢复任务，不修改旧卷或迁移旧私图库。发现旧 `papers.sqlite3`、不可读库或不兼容的原图结构时请检查目录与备份，勿重置数据库。直接运行后端未配置目录时默认使用 `~/.xingya/ark-vision`。私有目录应放在站点、开发目录和静态资源之外。
+仅在私有目录建立或复用 `vision.sqlite3` 的 `t_original_question` 和索引 `original_recent`。表中保存自增主键 `question_id INTEGER`、原始 `image BLOB`、默认 UTC `create_time TEXT` 和状态 `status BIGINT DEFAULT 0`。启动时仅为兼容的旧三列表追加状态列，保留已有状态和原图，不恢复任务，不修改旧卷或迁移旧私图库。发现旧 `papers.sqlite3`、不可读库或不兼容的原图结构时请检查目录与备份，勿重置数据库。直接运行后端未配置目录时默认使用 `~/.xingya/ark-vision`。私有目录应放在站点、开发目录和静态资源之外。
 
 ## 请求边界
 

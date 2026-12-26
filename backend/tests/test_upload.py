@@ -327,6 +327,7 @@ def test_bytes_order_retention_and_restart(tmp_path):
                 ("question_id", "INTEGER"),
                 ("image", "BLOB"),
                 ("create_time", "TEXT"),
+                ("status", "BIGINT"),
             ]
             assert [
                 x[2:4]
