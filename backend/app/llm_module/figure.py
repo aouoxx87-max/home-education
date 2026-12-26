@@ -2,8 +2,6 @@ import logging
 import re
 from xml.etree import ElementTree
 
-from app.question_module.question_service import extract_tag
-
 logger = logging.getLogger(__name__)
 
 SVG_NAMESPACE = "{http://www.w3.org/2000/svg}"
@@ -22,33 +20,35 @@ ATTRIBUTES = frozenset(
 
 def extract_figure(result: str) -> str | None:
     """限定绘图回执中的单个 SVG，检查通过后返回原始文本。"""
+    # 题目查询也会复用裸图筛选，回执解析才需要反向引用标签提取逻辑。
+    from app.question_module.question_service import extract_tag
+
     if extract_tag(result, "has_figure") != "true":
         logger.warning("upload_figure skipped=no_figure")
         return None
     svg = extract_tag(result, "figure_svg")
-    if (
-        not svg
-        or result.count("<figure_svg>") != 1
-        or result.count("</figure_svg>") != 1
-        or not svg.startswith("<svg")
-        or not svg.endswith("</svg>")
-    ):
+    if not svg or result.count("<figure_svg>") != 1 or result.count("</figure_svg>") != 1:
         logger.warning("upload_figure skipped=invalid_envelope")
         return None
+    reason = svg_error(svg)
+    if reason:
+        logger.warning("upload_figure skipped=%s", reason)
+        return None
+    return svg
 
+
+def svg_error(svg: str) -> str | None:
+    """筛选单个裸 SVG，返回固定拒绝原因，不依赖绘图回执或记录原文。"""
+    if not svg.startswith("<svg") or not svg.endswith("</svg>"):
+        return "invalid_envelope"
     # 在解析前拒绝 DTD、实体声明和处理指令，避免展开或解析外部引用。
     if any(token in svg for token in ("<!DOCTYPE", "<!ENTITY", "<![CDATA[", "<?", "\x00")):
-        logger.warning("upload_figure skipped=unsafe_xml")
-        return None
+        return "unsafe_xml"
     try:
         root = ElementTree.fromstring(svg)
     except (ElementTree.ParseError, UnicodeError):
-        logger.warning("upload_figure skipped=malformed_svg")
-        return None
-    if not safe_drawing(root):
-        logger.warning("upload_figure skipped=unsupported_svg")
-        return None
-    return svg
+        return "malformed_svg"
+    return None if safe_drawing(root) else "unsupported_svg"
 
 
 def safe_drawing(root: ElementTree.Element) -> bool:

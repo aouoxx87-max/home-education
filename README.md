@@ -12,6 +12,8 @@
 
 最近上传中，状态 2 的题卡可点击「题目审核」。缩略图只用于放大。页面地址为 `/#review?origin_id=原图编号`，刷新后仍按同一来源查询，不依赖最近六张的顺序。页头展示题目主键和已有难度，点击题目 ID 可复制。返回最近上传时恢复滚动位置。仅在点击「查看原图」或「对照原图」后单独查询图片。原图已删除时仍可编辑题目，缺少题目时显示「暂无识别结果」，可返回或重试。
 
+本题已有的静态 SVG 配图显示在左侧题目正文下方、独立答案卡上方。图片保留原有 viewBox，随题目框宽度等比缩放。配图为空、未通过安全筛选或加载失败时，图区收起，仍可编辑文字。配图只读，查看上传原图仍使用单独的截图接口。
+
 点击知识点旁的铅笔可增删改标签。中英文逗号都可分隔，保存时逐项去掉首尾空白和空项，按原顺序用英文逗号连接。题目、答案和解析可独立编辑、取消和实时预览。选中文字点「插入行内公式」或「插入独立公式」即可包裹公式标记，如 `$\frac{1}{2}$` 和 `$$14\times16=224\text{（平方米）}$$`。本地 markdown-it 与 KaTeX 处理表格、列表、多行文本和公式，错误公式就地标出。禁用原始 HTML、资源链接和 KaTeX 信任模式。
 
 「应用修改」只收起编辑区。「保存」才会提交四项最新原文，包括尚未收起的输入框。可主动清空，失败时保留输入，未保存离开需确认。保存不会标记审核通过，不触发模型、识别或配图。多人编辑同一题时以最后一次成功写入为准。
@@ -58,7 +60,7 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 | GET `/upload/query?status_only=1` | 仅指定此参数 | 200 JSON 数组，每项只有 `question_id` 和数字 `status`，不含图片 |
 | POST `/upload/identify?id=123` | 单个真实题卡编号，无请求体 | JSON 包含 `question_id` 和 `status`。识别中返回 202、状态 1，完成返回 200、状态 2 |
 | DELETE `/upload/delete?id=123` | 单个真实题卡编号，无请求体 | 204 空响应，可删除识别中的题卡 |
-| GET `/question/query?origin_id=123` | 唯一原图编号，无请求体 | 200 JSON，含 `id`、`origin_id`、`difficulty_stars`（1–5 或 null）和四项字符串。NULL 文本返回空串 |
+| GET `/question/query?origin_id=123` | 唯一原图编号，无请求体 | 200 JSON，含 `id`、`origin_id`、`difficulty_stars`（1–5 或 null）、`svg`（静态 SVG 字符串或 null）和四项可编辑字符串。四项中的 NULL 返回空串 |
 | GET `/question/query?origin_id=123&view=image` | 同上，显式指定图片 | 200 原始 JPEG / PNG，响应头 `X-Origin-Id` 对应原图编号。缺少原图返回 404 |
 | POST `/question/save` | 无查询参数，UTF-8 JSON 对象，仅含正整数 `origin_id` 及 `tags`、`question_text`、`answer_text`、`analysis` 四个字符串 | 200 JSON，含题目 `id` 和 `origin_id` |
 | GET `/picture/identifucation` | 无查询参数、无请求体 | 200 `text/plain; charset=utf-8`，原样返回模型输出 |
@@ -68,7 +70,9 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 
 `origin_id` 对应上传卡的 `question_id`，是 1 至 9223372036854775807 的整数，GET 使用无前导零的十进制文本。前端只接受 JavaScript 安全整数。参数或字段缺失、重复、多余、类型不符均返回 400。保存仅接受 `application/json`（其他类型返回 415），请求体上限 2 MiB（超限返回 413）。题目不存在时查询和保存均返回 404，存储异常返回 500。所有响应禁止缓存。
 
-保存只按唯一的 `t_question.origin_id` 更新四项和 UTC `update_time`，不插入题目，不改 `context`、原图、状态、难度或其他字段。正文按原文写入，包括换行、反斜杠、美元符和 Markdown。主动清空保存为非 NULL 空串，读取不从旧识别结果回退。
+审核查询直接筛选同一行的裸 `t_question.svg`，不要求绘图回执的外围标签。复用绘图时的静态元素和属性白名单，无效、空白或不安全的内容返回 null。浏览器使用独立的 `image/svg+xml` Blob 和 `img` 加载，不将 SVG 源码注入页面，切题或离开时释放对象地址。
+
+保存只按唯一的 `t_question.origin_id` 更新四项和 UTC `update_time`，不插入题目，不提交或改写 `svg` 和 `context`，保留原图、状态、难度及其他字段。正文按原文写入，包括换行、反斜杠、美元符和 Markdown。主动清空保存为非 NULL 空串，读取不从旧识别结果回退。
 
 ### 按卡识别的可选配图
 

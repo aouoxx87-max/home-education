@@ -179,6 +179,7 @@ function Editor({ initial, dirty }: { initial: Question; dirty: RefObject<boolea
         <div className="review-columns">
           <div className="review-left">
             <Panel field="question_text" {...controls('question_text')}>
+              {draft.svg && <QuestionFigure key={draft.origin_id} svg={draft.svg} />}
               <div className="review-source">
                 <span className="review-muted">原图 #{draft.origin_id}</span>
                 <button className="review-link" onClick={() => view(true)}><Expand size={15} />对照原图</button>
@@ -238,6 +239,27 @@ function Panel({ field, editing, value, change, actions, children }: PanelProps)
       {children}
     </section>
   )
+}
+
+/** 只在隔离的图片中加载本题配图，成功解码前不占版面。 */
+function QuestionFigure({ svg }: { svg: string }) {
+  const ref = useRef<HTMLImageElement>(null)
+  useLayoutEffect(() => {
+    const image = ref.current!
+    // 独立 XML 图片需要 SVG 命名空间；仅为缺省的历史裸图补上声明。
+    const source = svg.replace(/^<svg(?=\s|>)(?![^>]*\sxmlns\s*=)/, '<svg xmlns="http://www.w3.org/2000/svg"')
+    const url = URL.createObjectURL(new Blob([source], { type: 'image/svg+xml' }))
+    image.hidden = true
+    image.onload = () => { image.hidden = false }
+    image.onerror = () => { URL.revokeObjectURL(url) }
+    image.src = url
+    return () => {
+      image.onload = image.onerror = null
+      image.removeAttribute('src')
+      URL.revokeObjectURL(url)
+    }
+  }, [svg])
+  return <img ref={ref} className="review-figure" alt="题目配图" hidden />
 }
 
 /** 弹窗独占 Blob URL，关闭或切题时废弃请求并释放图片。 */

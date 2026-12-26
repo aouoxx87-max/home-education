@@ -2,6 +2,7 @@ import json
 import sqlite3
 from typing import Never
 
+from app.llm_module.figure import svg_error
 from app.upload_module import upload_dao
 
 from . import question_dao
@@ -65,12 +66,16 @@ class ReviewMissing(Exception):
 
 
 def query_question(origin_id: int) -> dict:
-    """独立读取审核内容，人工清空的字段不从 context 恢复。"""
+    """返回审核原文和通过静态筛选的配图，不从 context 恢复或补图。"""
     with upload_dao.database() as db:
         row = question_dao.query_review(db, origin_id)
     if row is None:
         raise ReviewMissing("暂无识别结果")
-    return dict(row)
+    item = dict(row)
+    svg = item["svg"]
+    if not isinstance(svg, str) or svg_error(svg.strip()):
+        item["svg"] = None
+    return item
 
 
 def original_image(origin_id: int) -> bytes:

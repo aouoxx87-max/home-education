@@ -1,7 +1,12 @@
 import { options } from './request'
 
 export type Fields = { tags: string; question_text: string; answer_text: string; analysis: string }
-export type Question = Fields & { id: number; origin_id: number; difficulty_stars: number | null }
+export type Question = Fields & {
+  id: number
+  origin_id: number
+  difficulty_stars: number | null
+  readonly svg: string | null
+}
 
 export class MissingQuestion extends Error {}
 
@@ -28,7 +33,7 @@ export async function queryQuestion(origin: number, signal: AbortSignal): Promis
     ![null, 1, 2, 3, 4, 5].includes(item.difficulty_stars) ||
     !['tags', 'question_text', 'answer_text', 'analysis'].every(name => typeof item[name] === 'string')
   ) throw new Error()
-  return item
+  return { ...item, svg: typeof item.svg === 'string' ? item.svg.trim() || null : null }
 }
 
 /** 仅提交原文，双编号匹配后才接受保存回执。 */

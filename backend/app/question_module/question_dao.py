@@ -103,9 +103,9 @@ def save_question(db: sqlite3.Connection, question: Question) -> None:
 
 
 def query_review(db: sqlite3.Connection, origin_id: int) -> sqlite3.Row | None:
-    """按唯一来源读取审核字段，不依赖原图存在，不返回识别原文。"""
+    """按唯一来源读取同一行的审核字段和配图，不依赖原图或返回 context。"""
     return db.execute(
-        """SELECT id, origin_id, difficulty_stars, COALESCE(tags, '') AS tags,
+        """SELECT id, origin_id, difficulty_stars, svg, COALESCE(tags, '') AS tags,
                   COALESCE(question_text, '') AS question_text,
                   COALESCE(answer_text, '') AS answer_text, COALESCE(analysis, '') AS analysis
            FROM t_question WHERE origin_id = ?""",
