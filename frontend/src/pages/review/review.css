@@ -66,12 +66,11 @@
 .review-state p { font-size: 17px; margin-bottom: 20px; }
 .panel-heading { margin-bottom: 15px; }
 .panel-heading .review-lite { padding-right: 3px; }
-.review-figure { width: 100%; height: auto; margin: 18px auto 0; object-fit: contain; }
+.review-figure { width: 100%; height: auto; margin: 0 auto; object-fit: contain; }
 .review-figure[hidden] { display: none; }
 .review-source { margin-top: 16px; }
 .formula-tools { margin: 8px 0 14px; }
 .formula-tools span { margin-left: auto; }
-.answer_text .panel-heading { margin-bottom: 12px; }
 .answer_text .review-preview {
   border-radius: 10px; background: #eff3ff; color: #24386c; padding: 12px 16px;
 }
