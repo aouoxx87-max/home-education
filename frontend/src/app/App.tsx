@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from 'react'
 import { BookOpen, ChartColumn, CirclePlus, ClipboardCheck } from 'lucide-react'
 import brand from './wordmark.svg?inline'
 import { Upload } from '../pages/upload/Upload'
+
+const Review = lazy(() => import('../pages/review/Review'))
 
 const pages = [
   { hash: '#upload', title: '上传错题', icon: CirclePlus },
@@ -10,20 +12,48 @@ const pages = [
   { hash: '#summary', title: '家长总结', icon: ChartColumn },
 ] as const
 
-function currentPage() {
-  return pages.find((page) => page.hash === location.hash) ?? pages[0]
+/** 审核链接可直接刷新，畸形编号停留在审核页，不回退到其他题。 */
+function reviewOrigin(hash: string) {
+  if (hash !== '#review' && !hash.startsWith('#review?')) return undefined
+  const raw = /^#review\?origin_id=([1-9][0-9]*)$/.exec(hash)?.[1]
+  return Number.isSafeInteger(Number(raw)) ? Number(raw) : null
 }
 
+/** 用已有哈希导航承载审核页，历史记录只保留列表位置。 */
 export function App() {
-  const [page, setPage] = useState(currentPage)
-  useEffect(() => {
+  const [hash, setHash] = useState(location.hash)
+  const page = pages.find(page => page.hash === hash) ?? pages[0]
+  const origin = reviewOrigin(hash)
+  const dirty = useRef(false)
+  const scroll = useRef<number>(history.state?.uploadScroll ?? 0)
+
+  /** 进入前同时保存返回位置，刷新审核页后也能恢复。 */
+  function openReview(id: number) {
+    scroll.current = window.scrollY
+    const state = { uploadScroll: scroll.current }
+    history.replaceState(state, '')
+    history.pushState(state, '', '#review?origin_id=' + id)
+    setHash(location.hash)
+    window.scrollTo(0, 0)
+  }
+
+  useLayoutEffect(() => {
+    history.scrollRestoration = 'manual'
+    /** 菜单、返回、地址栏切题与浏览器历史导航使用同一离开保护。 */
     function navigate() {
-      setPage(currentPage())
+      const next = location.hash
+      if (next === hash) return
+      if (dirty.current && !window.confirm('有未保存的修改，确定放弃并离开吗？')) {
+        history.pushState({ uploadScroll: scroll.current }, '', hash)
+        return
+      }
+      scroll.current = history.state?.uploadScroll ?? (origin !== undefined ? scroll.current : 0)
+      setHash(next)
       window.scrollTo(0, 0)
     }
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)
-  }, [])
+  }, [hash, origin])
 
   return (
     <>
@@ -44,8 +74,12 @@ export function App() {
           </nav>
         </div>
       </header>
-      {page.hash === '#upload' ? (
-        <Upload />
+      {origin !== undefined ? (
+        <Suspense fallback={<main className="unavailable">正在加载审核页…</main>}>
+          <Review key={hash} origin={origin} dirty={dirty} />
+        </Suspense>
+      ) : page.hash === '#upload' ? (
+        <Upload openReview={openReview} scroll={scroll.current} />
       ) : (
         <main className="unavailable">
           <page.icon size={32} />

@@ -1,13 +1,8 @@
+import { options } from './request'
+
 export type CardStatus = { question_id: number; status: 0 | 1 | 2 }
 export type Original = CardStatus & { create_time: string; file: File }
 const originals = '/upload'
-const options = {
-  credentials: 'omit',
-  mode: 'same-origin',
-  redirect: 'error',
-  cache: 'no-store',
-  headers: { 'X-Xiaoxiao-Request': '1' },
-} as const
 
 export class UnconfirmedUpload extends Error {
   constructor() {

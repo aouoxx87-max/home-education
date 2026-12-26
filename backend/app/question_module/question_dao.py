@@ -2,7 +2,7 @@ import sqlite3
 from collections.abc import Iterator
 from dataclasses import fields
 
-from .question_model import Question
+from .question_model import Question, ReviewEdit
 
 # 建表、追加列和定位待回填字段共用同一份列定义。
 CONTEXT_COLUMNS = {
@@ -41,6 +41,8 @@ def incomplete_questions(
     db: sqlite3.Connection,
 ) -> Iterator[tuple[int, int, str, tuple[str, ...]]]:
     """按主键分批读取有空列的历史题目；读完一批再交给调用方更新。"""
+    if db.execute("PRAGMA user_version").fetchone()[0] >= 1:
+        return
     flags = [f"{name} IS NULL" for name in CONTEXT_COLUMNS]
     after_id = None
     while True:
@@ -52,6 +54,8 @@ def incomplete_questions(
             (after_id,) if after_id is not None else (),
         ).fetchall()
         if not rows:
+            # 和加列、回填共用启动事务，失败时版本号也回滚。
+            db.execute("PRAGMA user_version = 1")
             return
         for key, origin_id, context, *nulls in rows:
             missing = tuple(name for name, empty in zip(CONTEXT_COLUMNS, nulls) if empty)
@@ -96,3 +100,35 @@ def save_question(db: sqlite3.Connection, question: Question) -> None:
     )
     if result.rowcount != 1:
         raise sqlite3.IntegrityError("题目写入未完成")
+
+
+def query_review(db: sqlite3.Connection, origin_id: int) -> sqlite3.Row | None:
+    """按唯一来源读取审核字段，不依赖原图存在，不返回识别原文。"""
+    return db.execute(
+        """SELECT id, origin_id, difficulty_stars, COALESCE(tags, '') AS tags,
+                  COALESCE(question_text, '') AS question_text,
+                  COALESCE(answer_text, '') AS answer_text, COALESCE(analysis, '') AS analysis
+           FROM t_question WHERE origin_id = ?""",
+        (origin_id,),
+    ).fetchone()
+
+
+def query_image(db: sqlite3.Connection, origin_id: int) -> sqlite3.Row | None:
+    """从题目关联原图，区分题目不存在和仅原图已删除。"""
+    return db.execute(
+        """SELECT o.image FROM t_question AS q
+           LEFT JOIN t_original_question AS o ON o.question_id = q.origin_id
+           WHERE q.origin_id = ?""",
+        (origin_id,),
+    ).fetchone()
+
+
+def update_review(db: sqlite3.Connection, edit: ReviewEdit) -> int | None:
+    """仅更新已有题目的四个可编辑字段和 UTC 时间，返回题目主键。"""
+    row = db.execute(
+        """UPDATE t_question SET tags=?, question_text=?, answer_text=?, analysis=?,
+                                 update_time=CURRENT_TIMESTAMP
+           WHERE origin_id=? RETURNING id""",
+        (edit.tags, edit.question_text, edit.answer_text, edit.analysis, edit.origin_id),
+    ).fetchone()
+    return row[0] if row else None

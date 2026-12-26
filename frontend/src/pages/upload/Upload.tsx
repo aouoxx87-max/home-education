@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import {
   ChevronLeft,
   ChevronRight,
-  CircleCheck,
+  ClipboardCheck,
   CircleX,
   FileText,
   Layers,
@@ -103,8 +103,10 @@ function OriginalViewer({
   )
 }
 
+type OpenReview = (originId: number) => void
+
 /** 管理待传图、保存回执和独立的共享列表。 */
-export function Upload() {
+export function Upload({ openReview, scroll }: { openReview: OpenReview; scroll: number }) {
   const [paper, setPaper] = useState(false)
   const [unconfirmed, setUnconfirmed] = useState(false)
   const [file, setFile] = useState<File>()
@@ -119,6 +121,14 @@ export function Upload() {
   const writing = useRef<AbortController | null>(null)
   const cards = useRecent()
   const { recent, state, refresh } = cards
+  const restore = useRef(scroll)
+
+  useLayoutEffect(() => {
+    if (restore.current && state !== 'loading') {
+      window.scrollTo(0, restore.current)
+      restore.current = 0
+    }
+  }, [state])
 
   useEffect(
     () => () => {
@@ -344,7 +354,7 @@ export function Upload() {
           )}
         </section>
       </div>
-      <RecentCards cards={cards} reload={reload} view={viewCard} />
+      <RecentCards cards={cards} reload={reload} view={viewCard} openReview={openReview} />
       {zoom && (
         <OriginalViewer view={zoom} rows={recent} change={viewCard} close={() => setZoom(undefined)} />
       )}
@@ -373,7 +383,9 @@ function RecentCards({
   cards,
   reload,
   view,
+  openReview,
 }: {
+  openReview: OpenReview
   cards: ReturnType<typeof useRecent>
   reload: () => void
   view: (row: Original) => void
@@ -432,9 +444,11 @@ function RecentCards({
               <div className="foot">
                 <button
                   className={['idle', 'running', 'done'][status]}
-                  disabled={status !== 0 || !!job}
+                  disabled={status === 1 || !!job}
                   onClick={(event) => {
-                    if (event.detail <= 1) void identify(id)
+                    if (event.detail > 1) return
+                    if (status === 2) openReview(id)
+                    else void identify(id)
                   }}
                 >
                   {status === 0 ? (
@@ -449,8 +463,9 @@ function RecentCards({
                     </>
                   ) : (
                     <>
-                      <CircleCheck size={17} />
-                      已完成
+                      <ClipboardCheck size={17} />
+                      题目审核
+                      <ChevronRight size={14} />
                     </>
                   )}
                 </button>

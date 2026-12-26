@@ -2,8 +2,10 @@ import json
 import sqlite3
 from typing import Never
 
+from app.upload_module import upload_dao
+
 from . import question_dao
-from .question_model import Question
+from .question_model import Question, ReviewEdit
 
 
 def extract_tag(context: str, name: str) -> str | None:
@@ -56,3 +58,36 @@ def initialize(db: sqlite3.Connection) -> None:
     question_dao.ensure_schema(db)
     for key, origin_id, context, missing in question_dao.incomplete_questions(db):
         question_dao.fill_missing(db, key, parse_question(origin_id, context), missing)
+
+
+class ReviewMissing(Exception):
+    """题目或关联原图不存在，消息仅包含固定的提示文案。"""
+
+
+def query_question(origin_id: int) -> dict:
+    """独立读取审核内容，人工清空的字段不从 context 恢复。"""
+    with upload_dao.database() as db:
+        row = question_dao.query_review(db, origin_id)
+    if row is None:
+        raise ReviewMissing("暂无识别结果")
+    return dict(row)
+
+
+def original_image(origin_id: int) -> bytes:
+    """仅在用户对照时读取原图，允许只保留题目。"""
+    with upload_dao.database() as db:
+        row = question_dao.query_image(db, origin_id)
+    if row is None:
+        raise ReviewMissing("暂无识别结果")
+    if row["image"] is None:
+        raise ReviewMissing("原图已删除")
+    return row["image"]
+
+
+def save_review(edit: ReviewEdit) -> dict[str, int]:
+    """在短事务内更新同一题，提交成功后返回双编号回执。"""
+    with upload_dao.database() as db:
+        key = question_dao.update_review(db, edit)
+        if key is None:
+            raise ReviewMissing("暂无识别结果")
+    return {"id": key, "origin_id": edit.origin_id}

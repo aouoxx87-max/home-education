@@ -18,3 +18,14 @@ class Question:
     question_text: str | None = field(default=None, repr=False)
     answer_text: str | None = field(default=None, repr=False)
     analysis: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ReviewEdit:
+    """一次显式保存的来源编号和完整原文，空字符串表示主动清空。"""
+
+    origin_id: int
+    tags: str
+    question_text: str
+    answer_text: str
+    analysis: str

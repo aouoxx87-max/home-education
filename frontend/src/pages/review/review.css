@@ -1,0 +1,122 @@
+@media (min-width: 991px) {
+  #root:has(.review) .top-bar { width: 93.3%; }
+}
+.review {
+  --blue: #3855dc;
+  --ink: #182038;
+  width: 93.3%;
+  margin: auto;
+  padding: 25px 0 30px;
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+
+  fieldset { padding: 0; margin: 0; border: none; min-width: 0; }
+  button, a { white-space: nowrap; gap: 6px; }
+  h1 { font-size: 24px; letter-spacing: -.4px; font-weight: 720; line-height: 38px; margin: 0 7px 0 1px; }
+  h2 { font-size: 18px; font-weight: 700; letter-spacing: .3px; }
+  textarea, input {
+    background: #fff;
+    color: #23324a;
+    font: inherit;
+    border: 1px solid #dbe1ee;
+    border-radius: 9px;
+    padding: 8px 10px;
+    display: block;
+    width: 100%;
+    margin-top: 7px;
+  }
+  textarea { resize: vertical; min-height: 105px; line-height: 1.7; font-family: ui-monospace, monospace; }
+}
+.review-bar, .review-heading, .review-actions, .review-tags, .review-tags > div,
+.review-stars, .panel-heading, .formula-tools, .review-source {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+}
+.review-bar, .panel-heading, .review-source { justify-content: space-between; }
+.review-muted { color: #68748c; font-size: 13px; }
+.review-error { color: #ac3636; font-size: 13px; }
+.review-lite, .review-outline, .review-primary, .review-icon {
+  border-radius: 9px; font-weight: 560; height: 36px; padding: 0 13px; line-height: 1.1;
+}
+.review-lite { padding: 0 7px; color: #515d75; height: 30px; font-size: 13px; }
+.review-icon { width: 30px; height: 30px; padding: 0; }
+.review-outline { border: 1px solid #dbe1ed; background: white; color: #303a50; box-shadow: 0 1px 2px #16295a09; }
+.review-primary { background: var(--blue); color: white; border: 1px solid #3450d6; box-shadow: 0 3px 8px #3b55dc20; }
+.review-primary:enabled:hover { background: #2e46be; }
+.review-id {
+  font-size: 13px; color: #475069; background: #f0f3f8; border: 1px solid #dbe1ec;
+  padding: 3px 9px; border-radius: 8px; font-variant-numeric: tabular-nums; user-select: text;
+}
+:is(.review-lite,.review-outline,.review-icon,.review-id):hover { color: var(--blue); background: #eef2ff; }
+.review-link { color: var(--blue); font-weight: 580; font-size: 13px; min-height: 28px; }
+.review-link:hover { text-decoration: underline; }
+.review-stars { gap: 5px; margin-left: 7px; color: #b9c1cf; }
+.review-stars .filled { color: #f8ab11; fill: #ffb81c; }
+.review-tags { min-height: 32px; gap: 8px; margin: 11px 0 19px; color: #58647e; }
+.review-tags > span {
+  color: #405ac6; background: #e8edff; padding: 4px 11px; border-radius: 7px;
+  font-size: 13px; line-height: 18px; font-weight: 550; overflow-wrap: anywhere;
+}
+.review-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; align-items: start; }
+.review-left { display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; }
+.review-panel {
+  background: #fff; border: 1px solid #dde3ef; box-shadow: 0 2px 6px #1e325408;
+  border-radius: 17px; padding: 20px 23px; min-width: 0;
+}
+.review-state { text-align: center; margin-top: 20px; padding: 60px 20px; }
+.review-state p { font-size: 17px; margin-bottom: 20px; }
+.panel-heading { margin-bottom: 15px; }
+.panel-heading .review-lite { padding-right: 3px; }
+.review-source { margin-top: 16px; }
+.formula-tools { margin: 8px 0 14px; }
+.formula-tools span { margin-left: auto; }
+.answer_text .panel-heading { margin-bottom: 12px; }
+.answer_text .review-preview {
+  border-radius: 10px; background: #eff3ff; color: #24386c; padding: 12px 16px;
+}
+.answer_text .rich-text strong { color: #2c4dd4; font-size: 18px; }
+.analysis .panel-heading { margin-bottom: 21px; }
+.analysis .rich-text { font-size: 16px; }
+.analysis .rich-text > ol { padding-left: 0; list-style: none; }
+.analysis .rich-text > ol > li { padding-left: 37px; position: relative; }
+.analysis .rich-text > ol > li::before {
+  content: counter(list-item); position: absolute; left: 0; margin-top: 3px;
+  width: 25px; height: 25px; border-radius: 50%; background: #edf1ff; color: #405ade;
+  display: grid; place-items: center; font-size: 13px; font-weight: 670;
+}
+.analysis .rich-text > ol > li + li { border-top: 1px solid #e9edf5; margin-top: 21px; padding-top: 20px; }
+.analysis .katex-display { background: #f6f8fc; border-radius: 10px; }
+.rich-text {
+  font-size: 16.5px;
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+  overflow-x: auto;
+  strong { font-weight: 670; }
+  p, ul, ol, pre, blockquote, table { margin: 0 0 .8em; }
+  > :last-child { margin-bottom: 0; }
+  ul, ol { padding-left: 1.55em; }
+  blockquote { border-left: 3px solid #b4c2fa; padding-left: 12px; color: #46516a; }
+  pre { white-space: pre-wrap; }
+  code { background: #f1f4fa; border-radius: 4px; padding: 1px 4px; }
+  table { border-collapse: collapse; width: 100%; font-size: .94em; }
+  th, td { border: 1px solid #dce2f0; padding: 6px 10px; }
+  th { background: #f6f8fc; }
+  .katex-display { overflow-x: auto; padding: 13px 10px; margin: 13px 0; }
+  .formula-error { white-space: pre-wrap; color: #9d3434; background: #fff1ed; text-decoration: underline wavy; }
+}
+.review dialog { width: min(890px,94vw); }
+.review-original {
+  background: #f9fafc; border: 1px solid #e2e7f1; border-radius: 12px; padding: 17px;
+  overflow: auto; max-height: 60dvh; margin: 18px 0;
+  button { width: 100%; cursor: zoom-in; }
+  button[aria-pressed=true] { width: 165%; cursor: zoom-out; }
+  img { width: 100%; height: auto; }
+}
+@media (max-width: 800px) {
+  .review { width: calc(100% - 28px); padding-top: 16px; }
+  .review-columns { grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .review-panel { padding: 15px 16px; }
+  .review-bar > .review-actions { margin-left: auto; justify-content: flex-end; }
+  .review-heading { gap: 6px; }
+  .review h1 { font-size: 21px; }
+  .review-stars { margin-left: 0; }
+}
