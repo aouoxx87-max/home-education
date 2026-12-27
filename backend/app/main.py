@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from app.llm_module.llm_router import GENERATE_PATH
 from app.llm_module.llm_router import router as llm_router
 from app.llm_module.llm_service import PictureService
+from app.notebook_module.notebook_router import router as notebook_router
 from app.question_module.question_router import router as question_router
 from app.upload_module import upload_dao
 from app.upload_module.upload_router import router as upload_router
@@ -22,10 +23,10 @@ async def lifespan(app: FastAPI):
 
 
 def create_app(dist: Path) -> FastAPI:
-    """先注册上传、题目和模型路由，再挂载可选的静态页面。"""
+    """先注册上传、题目、错题本和模型路由，再挂载可选的静态页面。"""
     app = FastAPI(
         title="笑笑错题本",
-        routes=[*upload_router.routes, *question_router.routes, *llm_router.routes],
+        routes=[*upload_router.routes, *question_router.routes, *notebook_router.routes, *llm_router.routes],
         lifespan=lifespan,
         redirect_slashes=False,
         docs_url=None,

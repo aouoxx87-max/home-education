@@ -6,7 +6,17 @@
 
 「错题截图」支持预览、替换、移除和确认保存。「试卷截图」暂未开放。点题卡图片可放大和切换，左上角圆圈 × 会直接删除该编号原图。**点击「题目识别」或在审核页点击「确认生成」会把对应原图发送到方舟，可能产生费用。** 删除不能撤回已发送的请求。按卡识别成功后会在本机保存完整识别原文。需要配图的题目可能再发送一次同一张原图和题干，产生额外模型费用。删除原图不会删除已保存的题目。
 
-「错题本」「练习与考试」「家长总结」暂未开放。四个入口分别使用 `#upload`、`#mistakes`、`#practice`、`#summary`。旧书签 `#math/upload`、历史详情和未知地址均回到上传页。旧的学科、试卷、登录和学习接口已移除。
+「练习与考试」「家长总结」暂未开放。四个入口分别使用 `#upload`、`#mistakes`、`#practice`、`#summary`。旧书签 `#math/upload`、历史详情和未知地址均回到上传页。旧的学科、试卷、登录和学习接口已移除。
+
+## 我的错题本
+
+点击「错题本」或打开 [我的错题本](http://ark-vision.localhost:8523/#mistakes)。每条识别成功写入 `t_question` 的题目按主键计入一次，历史题目同样收录。未识别的原图不计入，原图删除后已收录的题目仍保留。「添加错题」进入现有上传页。
+
+总览按实际学科展示题数及待复习、复习中、已掌握三态，空学科归「未分类」。掌握率为已掌握数除以总数，四舍五入为整数百分比，空库显示 0%。最近收录跨科取三道题，按 `create_time DESC, id DESC` 排列。审核、配图和复习不改变收录顺序。
+
+点击学科进入单科列表，「查看全部」进入跨科列表。搜索匹配题干或知识点，筛选按完整标签或星级匹配。四个页签显示选择状态前的全量计数，「显示」为状态筛选后的总量。默认每页 12 题，点击题卡按来源编号打开全文，返回保留条件、页码和滚动位置。题干按完整 Markdown 和公式渲染后截断，配图使用与审核页相同的隔离渲染。
+
+打开详情不改状态。每次打开后首次主动展开答案与解析，仅将待复习改为复习中。「标熟」直接设为已掌握，「再复习」恢复待复习。提示条可撤销至操作前状态，即使题卡已移出当前列表。共享库的其他使用者也能改进度，发生冲突时重新读取最新状态，不自动覆盖。
 
 ## 错题审核
 
@@ -49,12 +59,13 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 | `question_text` | TEXT，同名标签中的完整题干，含图示段落（若有） |
 | `answer_text` | TEXT，同名标签中的答案 |
 | `analysis` | TEXT，同名标签中的多段解析 |
+| `review_status` | TEXT NOT NULL DEFAULT 'pending'，限定 pending、reviewing、mastered。启动按需加列，新旧题默认待复习。复习只写此列，独立于原图 status，不写 update_time，不增加副本或统计表 |
 
 初次识别或迁移时，各字段分别取第一对对应标签中的多行文本，只去掉首尾空白，保留内部换行、Markdown、标点和公式反斜杠。缺失、未闭合或空白字段写为 NULL，不影响其他字段或 `context`。数学公式无需满足 XML 语法。模型原文作为不可信文本存储，不执行、不记入日志，不通过上传接口返回。固定图片的两个 GET 接口仍然只返回文本，不保存题目。
 
 ## 请求边界
 
-只使用回环监听及 `--no-proxy-headers`。Host 必须是实际监听端口上的 `127.0.0.1`、`localhost`、`ark-vision.localhost` 或 `[::1]`。所有 `/upload`、`/upload/*` 和 `/question/*` 接口均须携带 `X-Xiaoxiao-Request: 1`。POST 和 DELETE 必须带同源 Origin，GET 可省略，提供时须与协议、主机和端口完全一致。Sec-Fetch-Site 如存在必须为 same-origin。Referer 如存在须同源。不开 CORS，不支持跨站预检，不使用 Cookie 或会话。前端不携带凭据、不跟随重定向、不自动重发。以上措施限制浏览器跨站访问，无法防范能直接访问本机服务或文件的恶意进程。
+只使用回环监听及 `--no-proxy-headers`。Host 必须是实际监听端口上的 `127.0.0.1`、`localhost`、`ark-vision.localhost` 或 `[::1]`。所有 `/upload`、`/upload/*`、`/notebook/*` 和 `/question/*` 接口均须携带 `X-Xiaoxiao-Request: 1`。POST 和 DELETE 必须带同源 Origin，GET 可省略，提供时须与协议、主机和端口完全一致。Sec-Fetch-Site 如存在必须为 same-origin。Referer 如存在须同源。不开 CORS，不支持跨站预检，不使用 Cookie 或会话。前端不携带凭据、不跟随重定向、不自动重发。以上措施限制浏览器跨站访问，无法防范能直接访问本机服务或文件的恶意进程。
 
 | 请求 | 输入 | 成功响应 |
 | --- | --- | --- |
@@ -63,12 +74,23 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 | GET `/upload/query?status_only=1` | 仅指定此参数 | 200 JSON 数组，每项只有 `question_id` 和数字 `status`，不含图片 |
 | POST `/upload/identify?id=123` | 单个真实题卡编号，无请求体 | JSON 包含 `question_id` 和 `status`。识别中返回 202、状态 1，完成返回 200、状态 2 |
 | DELETE `/upload/delete?id=123` | 单个真实题卡编号，无请求体 | 204 空响应，可删除识别中的题卡 |
-| GET `/question/query?origin_id=123` | 唯一原图编号，无请求体 | 200 JSON，含 `id`、`origin_id`、`difficulty_stars`（1–5 或 null）、`svg`（静态 SVG 字符串或 null）和四项可编辑字符串，另含 `user_prompt`、`prompt_source` 和 `figure_version`。四项中的 NULL 返回空串 |
+| GET `/notebook/overview` | 无参数，无请求体 | `counts`、`subjects`（每组含 subject 和四个计数）、`recent`（最多三张题卡） |
+| GET `/notebook/list` | 可选 `subject`、`keyword`、`tag`、`difficulty`、`review_status`、`sort`、`page`、`page_size` | `scope_total` 学科范围题数、`tags` 可选知识点、`counts` 页签计数、`total` 匹配总量、`items` 当前页 |
+| POST `/notebook/review` | 无查询参数，JSON 仅含整数 `id`、`from_status`、`to_status` | `id`、生效前的 `from_status` 和生效后的 `to_status` |
+| GET `/question/query?origin_id=123` | 唯一原图编号，无请求体 | 200 JSON，含 `id`、`origin_id`、`difficulty_stars`（1–5 或 null）、`svg`（静态 SVG 字符串或 null）和四项可编辑字符串，另含 `review_status`、`user_prompt`、`prompt_source` 和 `figure_version`。四项中的 NULL 返回空串 |
 | GET `/question/query?origin_id=123&view=image` | 同上，显式指定图片 | 200 原始 JPEG / PNG，响应头 `X-Origin-Id` 对应原图编号。缺少原图返回 404 |
 | POST `/question/regenerate` | 无查询参数，UTF-8 JSON 仅含整数 `origin_id` 和非纯空白字符串 `user_prompt`，上限 2 MiB。页面用 `If-Match` 传双引号包围的 `figure_version` | 200 JSON，含 `id`、`origin_id`、`svg`、`user_prompt`、`prompt_source` 和新 `figure_version` |
 | POST `/question/save` | 无查询参数，UTF-8 JSON 对象，仅含正整数 `origin_id` 及 `tags`、`question_text`、`answer_text`、`analysis` 四个字符串 | 200 JSON，含题目 `id` 和 `origin_id` |
 | GET `/picture/identifucation` | 无查询参数、无请求体 | 200 `text/plain; charset=utf-8`，原样返回模型输出 |
 | GET `/picture/generate` | 仅一个必填字符串查询参数 `data`，无请求体 | 200 `text/plain; charset=utf-8`，包含 SVG 时仍为纯文本，不渲染或执行 |
+
+### 错题本接口
+
+计数包括 `total`、`pending`、`reviewing` 和 `mastered`。题卡返回 `id`、`origin_id`、`subject`、`review_status`、UTC `create_time`、完整 `question_text`、`tags` 数组、`difficulty_stars` 和安全的 `svg`，不含答案、解析、原图和模型原文。
+
+列表按学科（省略或空串为跨科）、关键词（字面子串）、标签（中英文逗号分隔、去首尾空白后整项匹配）与 1–5 星难度过滤并统计，再选择复习状态。可选知识点按学科范围提供。排序支持 `latest`（默认）、`earliest`（时间和编号均升序）和 `difficulty`（难度降序，未知最后，同星按最新收录）。页码从 1 开始，页大小 1–60，默认 12。
+
+复习请求仅接受最大 1024 字节的 UTF-8 JSON，题目主键为正整数，两个状态必须不同且均为上述三态。撤销对调成功回执的两个状态再提交。按主键与原状态条件更新，未找到题目返回 404，冲突返回 409 和当前 `review_status`。参数错误返回 400，过长返回 413，媒体类型错误返回 415，存储异常返回 500。
 
 ### 审核接口
 
@@ -139,7 +161,7 @@ curl --noproxy '*' --get --data-urlencode 'data=已知 A + B = 8，画出线段�
 git diff --check
 ```
 
-开发时在两个终端分别运行以下命令。后端显式放行同一开发端口，Vite 只代理上传与审核模块的精确路径并保留浏览器的 Host 和 Origin。用 `http://127.0.0.1:5173/` 打开。正式启动脚本会清除开发端口。
+开发时在两个终端分别运行以下命令。后端显式放行同一开发端口，Vite 只代理上传、审核与错题本模块的精确路径并保留浏览器的 Host 和 Origin。用 `http://127.0.0.1:5173/` 打开。正式启动脚本会清除开发端口。
 
 ```sh
 XINGYA_VISION_DIR="$(mktemp -d)" XINGYA_VITE_PORT=5173 backend/.venv/bin/python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 --no-access-log --no-proxy-headers

@@ -3,6 +3,7 @@ import { BookOpen, ChartColumn, CirclePlus, ClipboardCheck } from 'lucide-react'
 import brand from './wordmark.svg?inline'
 import { Upload } from '../pages/upload/Upload'
 
+const Notebook = lazy(() => import('../pages/notebook/Notebook'))
 const Review = lazy(() => import('../pages/review/Review'))
 
 const pages = [
@@ -22,7 +23,7 @@ function reviewOrigin(hash: string) {
 /** 用已有哈希导航承载审核页，历史记录只保留列表位置。 */
 export function App() {
   const [hash, setHash] = useState(location.hash)
-  const page = pages.find(page => page.hash === hash) ?? pages[0]
+  const page = hash.startsWith('#mistakes?') ? pages[1] : pages.find(page => page.hash === hash) ?? pages[0]
   const origin = reviewOrigin(hash)
   const dirty = useRef(false)
   const scroll = useRef<number>(history.state?.uploadScroll ?? 0)
@@ -49,7 +50,7 @@ export function App() {
       }
       scroll.current = history.state?.uploadScroll ?? (origin !== undefined ? scroll.current : 0)
       setHash(next)
-      window.scrollTo(0, 0)
+      if (next.split(/[?&]origin=/)[0] !== hash.split(/[?&]origin=/)[0]) window.scrollTo(0, 0)
     }
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)
@@ -77,6 +78,10 @@ export function App() {
       {origin !== undefined ? (
         <Suspense fallback={<main className="unavailable">正在加载审核页…</main>}>
           <Review key={hash} origin={origin} dirty={dirty} />
+        </Suspense>
+      ) : page.hash === '#mistakes' ? (
+        <Suspense fallback={<main className="unavailable">正在加载错题本…</main>}>
+          <Notebook hash={hash} />
         </Suspense>
       ) : page.hash === '#upload' ? (
         <Upload openReview={openReview} scroll={scroll.current} />

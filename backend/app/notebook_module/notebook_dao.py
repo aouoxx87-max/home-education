@@ -1,0 +1,90 @@
+import re
+import sqlite3
+
+from .notebook_model import ListQuery, ReviewChange
+
+SUBJECT = "COALESCE(NULLIF(trim(subject, :spaces), ''), '未分类')"
+SPACES = " \t\r\n\v\f\u00a0\u3000"
+COUNTS = """
+    COUNT(*) AS total,
+    COUNT(*) FILTER (WHERE review_status='pending') AS pending,
+    COUNT(*) FILTER (WHERE review_status='reviewing') AS reviewing,
+    COUNT(*) FILTER (WHERE review_status='mastered') AS mastered"""
+CARD = f"""id, origin_id, {SUBJECT} AS subject, review_status, create_time,
+    COALESCE(question_text, '') AS question_text, COALESCE(tags, '') AS tags,
+    difficulty_stars, svg"""
+LATEST = "create_time DESC, id DESC"
+ORDER = {
+    "latest": LATEST,
+    "earliest": "create_time ASC, id ASC",
+    "difficulty": f"difficulty_stars DESC NULLS LAST, {LATEST}",
+}
+
+
+def overview(db: sqlite3.Connection) -> tuple[list, list]:
+    """同一读快照按学科聚合，独立取跨科最新三题，不关联原图。"""
+    db.execute("BEGIN")
+    params = {"spaces": SPACES}
+    subjects = db.execute(
+        f"""SELECT {SUBJECT} AS subject, {COUNTS} FROM t_question
+            GROUP BY 1 ORDER BY MIN(id)""",
+        params,
+    ).fetchall()
+    recent = db.execute(
+        f"SELECT {CARD} FROM t_question ORDER BY {LATEST} LIMIT 3", params
+    ).fetchall()
+    return subjects, recent
+
+
+def split_tags(value: str) -> list[str]:
+    """统一知识点选项、完整标签筛选和题卡的分隔及空白规则。"""
+    return [tag for part in re.split("[,，]", value) if (tag := part.strip())]
+
+
+def question_page(db: sqlite3.Connection, query: ListQuery) -> dict:
+    """先取学科选项，再按共同条件计数，最后限定状态、排序和分页。"""
+    db.create_function("has_tag", 2, lambda tags, tag: tag in split_tags(tags or ""))
+    db.execute("BEGIN")
+    params = {**query.model_dump(), "spaces": SPACES}
+    scope = f"WHERE {SUBJECT} = :subject" if query.subject else "WHERE 1"
+    rows = db.execute(
+        f"SELECT tags, count(*) FROM t_question {scope} GROUP BY tags", params
+    ).fetchall()
+    tags = sorted({tag for row in rows for tag in split_tags(row[0] or "")})
+
+    if query.keyword:
+        scope += """ AND (instr(lower(question_text), lower(:keyword))
+                       OR instr(lower(tags), lower(:keyword)))"""
+    if query.tag:
+        scope += " AND has_tag(tags, :tag)"
+    if query.difficulty:
+        scope += " AND difficulty_stars = :difficulty"
+    counts = dict(db.execute(f"SELECT {COUNTS} FROM t_question {scope}", params).fetchone())
+    if query.review_status:
+        scope += " AND review_status = :review_status"
+    items = db.execute(
+        f"""SELECT {CARD} FROM t_question {scope} ORDER BY {ORDER[query.sort]}
+            LIMIT :page_size OFFSET (:page - 1) * :page_size""",
+        params,
+    ).fetchall()
+    return {
+        "items": items,
+        "scope_total": sum(row[1] for row in rows),
+        "tags": tags,
+        "counts": counts,
+        "total": counts[query.review_status or "total"],
+    }
+
+
+def change_status(db: sqlite3.Connection, change: ReviewChange) -> str | None:
+    """在写锁内比较原状态，只改复习列，未命中时读取冲突状态或返回缺题。"""
+    db.execute("BEGIN IMMEDIATE")
+    updated = db.execute(
+        """UPDATE t_question SET review_status = :to_status
+           WHERE id = :id AND review_status = :from_status""",
+        change.model_dump(),
+    )
+    if updated.rowcount:
+        return change.from_status
+    row = db.execute("SELECT review_status FROM t_question WHERE id=?", (change.id,)).fetchone()
+    return row[0] if row else None

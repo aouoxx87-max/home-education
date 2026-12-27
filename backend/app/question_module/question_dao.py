@@ -17,7 +17,12 @@ CONTEXT_COLUMNS = {
 
 def ensure_schema(db: sqlite3.Connection) -> None:
     """在启动事务中追加缺失列，成功绘图提示词不参与历史提取。"""
-    optional = {**CONTEXT_COLUMNS, "user_prompt": "TEXT"}
+    optional = {
+        **CONTEXT_COLUMNS,
+        "user_prompt": "TEXT",
+        "review_status": """TEXT NOT NULL DEFAULT 'pending'
+            CHECK (review_status IN ('pending', 'reviewing', 'mastered'))""",
+    }
     definitions = ", ".join(f"{name} {sql}" for name, sql in optional.items())
     # 原图可独立删除，origin_id 仅保留来源编号。
     db.execute(f"""CREATE TABLE IF NOT EXISTS t_question(
@@ -107,7 +112,7 @@ def save_question(db: sqlite3.Connection, question: Question) -> None:
 def query_review(db: sqlite3.Connection, origin_id: int) -> sqlite3.Row | None:
     """按唯一来源读取审核字段与配图，缺失提示词时供服务层提取原题干。"""
     return db.execute(
-        """SELECT id, origin_id, difficulty_stars, svg, user_prompt,
+        """SELECT id, origin_id, review_status, difficulty_stars, svg, user_prompt,
                   CASE WHEN user_prompt IS NULL THEN context END AS prompt_context,
                   COALESCE(tags, '') AS tags,
                   COALESCE(question_text, '') AS question_text,

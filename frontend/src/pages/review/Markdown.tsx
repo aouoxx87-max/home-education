@@ -2,6 +2,7 @@ import { memo } from 'react'
 import MarkdownIt, { type StateInline } from 'markdown-it'
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
+import './markdown.css'
 
 const markdown = new MarkdownIt({ html: false, breaks: true, linkify: false })
   .disable(['link', 'image', 'autolink', 'reference'])

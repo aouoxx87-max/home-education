@@ -86,24 +86,6 @@
 }
 .analysis .rich-text > ol > li + li { border-top: 1px solid #e9edf5; margin-top: 21px; padding-top: 20px; }
 .analysis .katex-display { background: #f6f8fc; border-radius: 10px; }
-.rich-text {
-  font-size: 16.5px;
-  line-height: 1.9;
-  overflow-wrap: anywhere;
-  overflow-x: auto;
-  strong { font-weight: 670; }
-  p, ul, ol, pre, blockquote, table { margin: 0 0 .8em; }
-  > :last-child { margin-bottom: 0; }
-  ul, ol { padding-left: 1.55em; }
-  blockquote { border-left: 3px solid #b4c2fa; padding-left: 12px; color: #46516a; }
-  pre { white-space: pre-wrap; }
-  code { background: #f1f4fa; border-radius: 4px; padding: 1px 4px; }
-  table { border-collapse: collapse; width: 100%; font-size: .94em; }
-  th, td { border: 1px solid #dce2f0; padding: 6px 10px; }
-  th { background: #f6f8fc; }
-  .katex-display { overflow-x: auto; padding: 13px 10px; margin: 13px 0; }
-  .formula-error { white-space: pre-wrap; color: #9d3434; background: #fff1ed; text-decoration: underline wavy; }
-}
 .review dialog { width: min(890px,94vw); }
 .review-original {
   background: #f9fafc; border: 1px solid #e2e7f1; border-radius: 12px; padding: 17px;
