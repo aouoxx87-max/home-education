@@ -1,4 +1,4 @@
-type Cue = { begin: number; text: string }
+export type Cue = { begin: number; text: string }
 export type Movie = { root: SVGSVGElement; cues: Cue[]; duration: number }
 
 const namespace = 'http://www.w3.org/2000/svg'
@@ -10,6 +10,22 @@ const targets = new Set(('x y x1 x2 y1 y2 cx cy r rx ry dx dy width height opaci
 /** 后端只允许秒或毫秒偏移，不解释事件或脚本。 */
 function seconds(time: string | null) {
   return time ? parseFloat(time) / (time.trim().endsWith('ms') ? 1000 : 1) : 0
+}
+
+/** 缺少或损坏的讲稿不影响已通过安全筛选的动画和图内字幕。 */
+function readCues(source: SVGSVGElement): Cue[] {
+  const data = source.querySelector('metadata#narration')?.textContent
+  if (!data) return []
+  try {
+    const cues = JSON.parse(data)
+    if (!Array.isArray(cues) || !cues.every((cue, i) =>
+      Number.isFinite(cue?.begin) && cue.begin >= 0 && cue.begin < 40 &&
+      (!i || cue.begin > cues[i - 1].begin) && typeof cue.text === 'string' && cue.text.trim()
+    )) return []
+    return cues
+  } catch {
+    return []
+  }
 }
 
 /** 在独立 XML 文档中检查图元、资源和动画目标，再将 SVG 导入禁用脚本的沙箱。 */
@@ -37,8 +53,8 @@ export function loadAnimation(frame: HTMLIFrameElement, svg: string): Movie {
     end = Math.max(end, finish || begin + seconds(node.getAttribute('dur')))
   }
 
-  const cues: Cue[] = JSON.parse(source.querySelector('metadata#narration')!.textContent!)
-  const last = cues[cues.length - 1].begin
+  const cues = readCues(source)
+  const last = cues.at(-1)?.begin ?? 0
   // 旁白只给出起点，最后一步按上一段的节奏停留，不能截短尚未结束的动画。
   const hold = cues.length > 1 ? Math.max(4, Math.min(6, last - cues[cues.length - 2].begin)) : 4
   const duration = Math.min(40, Math.max(end, last + hold))

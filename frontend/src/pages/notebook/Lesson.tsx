@@ -1,8 +1,9 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
-import { Clapperboard, Pause, Play, RotateCcw, Sparkles } from 'lucide-react'
+import { Clapperboard, Pause, Play, RotateCcw, Sparkles, Volume2, VolumeX } from 'lucide-react'
 import { DetailError, generateAnimation, type Detail } from '../../api/notebook'
 import { publishUpdate } from '../../api/notebookEvents'
 import { loadAnimation, type Movie } from './animation'
+import { useNarration } from './useNarration'
 
 type Props = {
   item: Detail
@@ -43,7 +44,7 @@ export function Lesson({ item, onPlay, refresh, blocked, loading }: Props) {
   }
 
   const svg = item.svg_animation || generated
-  if (svg) return <Player svg={svg} onPlay={onPlay} blocked={blocked} loading={loading} />
+  if (svg) return <Player key={svg} svg={svg} onPlay={onPlay} blocked={blocked} loading={loading} />
   const available = !!item.analysis.trim()
   return <section className="box movie wide" aria-busy={pending}>
     <div className="between">
@@ -79,6 +80,10 @@ function Player({ svg, onPlay, blocked, loading }: Omit<Props, 'refresh' | 'item
   const [playing, play] = useState(false)
   const started = useRef(false)
   const begin = useEffectEvent(onPlay)
+  const cues = movie?.cues ?? []
+  const index = cues.filter(cue => cue.begin <= elapsed).length - 1
+  const cue = cues[index]
+  const narration = useNarration(movie && elapsed < movie.duration ? cue : undefined, playing && !blocked, elapsed)
 
   useEffect(() => {
     /** 切到后台即停播，返回后先同步内容版本。 */
@@ -116,30 +121,43 @@ function Player({ svg, onPlay, blocked, loading }: Omit<Props, 'refresh' | 'item
 
   /** 通过原生 SMIL 跳转，跳步暂停，重播复位。 */
   function jump(time: number, resume = false) {
+    narration.reset()
     movie!.root.pauseAnimations()
     movie!.root.setCurrentTime(time)
     seek(time)
     if (playing && resume) movie!.root.unpauseAnimations()
+    if (resume && narration.enabled) narration.speak(cues.find(c => c.begin === time), time)
     play(resume)
   }
 
-  const cues = movie?.cues ?? []
-  const index = Math.max(0, cues.filter(cue => cue.begin <= elapsed).length - 1)
-  const cue = cues[index]
   const disabled = !movie || blocked || loading
   return <section className="box movie wide">
     <div className="between">
       <Heading count={cues.length} />
-      <div className="row">
+      <div className="row playback">
+        <button className="voice" role="switch" aria-label="中文语音讲解" aria-checked={narration.enabled}
+          onClick={narration.enabled ? narration.disable : narration.enable}>
+          {narration.enabled ? <Volume2 /> : <VolumeX />}语音{narration.enabled ? '开' : '关'}
+        </button>
         <button disabled={disabled} onClick={() => jump(0, true)}><RotateCcw size={16} />重播</button>
         <button className="primary" disabled={blocked || (!playing && disabled)} onClick={() => {
           if (elapsed >= movie!.duration) jump(0, true)
-          else play(!playing)
+          else {
+            if (!playing && narration.enabled) narration.speak(cue, elapsed)
+            play(!playing)
+          }
         }}>{playing ? <><Pause size={17} />暂停</> : <><Play size={17} />{elapsed && elapsed < movie!.duration ? '继续播放' : '播放'}</>}</button>
       </div>
     </div>
+    {movie && !failed && narration.enabled && <div className="voice-hint" role="status">
+      {!cues.length ? '暂无可用讲稿，仍可观看动画' : narration.hint}
+      {playing && narration.retry && <>
+        <span>{narration.retry}</span>
+        <button onClick={narration.enable}>点击开启语音</button>
+      </>}
+    </div>}
     {failed ? <p role="alert">动画加载失败，请使用支持 SVG 动画的浏览器重新打开详情。</p> :
-      <div className="stage">
+      <div className={cue ? 'stage' : 'stage solo'}>
         <iframe title="解题动画" tabIndex={-1} sandbox="allow-same-origin" srcDoc={shell}
           onLoad={event => {
             try {
@@ -148,7 +166,7 @@ function Player({ svg, onPlay, blocked, loading }: Omit<Props, 'refresh' | 'item
               fail(true)
             }
           }} />
-        {cue && <div className="desc" aria-live="polite">
+        {cue && <div className="desc" aria-live={narration.enabled ? 'off' : 'polite'}>
           <span className="chapter">第 {index + 1} 步 / 共 {cues.length} 步</span>
           <p>{cue.text}</p>
         </div>}

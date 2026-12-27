@@ -29,6 +29,12 @@
   .clip { height:49px; width:49px; border-radius:14px; background:linear-gradient(135deg,#6984fa,#6052e1); color:#fff; display:grid; place-items:center; box-shadow:0 4px 9px #3b57c21a; }
   .clip svg { width:27px; height:27px; }
   .movie .row { gap:15px; }
+  .movie .playback { flex-wrap: wrap; row-gap: 8px; }
+  .playback .voice { padding: 7px 10px; border-radius: 9px; border: 1px solid #d4dcf6; }
+  .movie .playback .voice[aria-checked=true] { background: white; color: var(--blue); }
+  .voice-hint { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 10px; color: #536386; font-size: 13px; }
+  .voice-hint:not(:empty) { margin-top: 9px; }
+  .voice-hint button { color: var(--blue); text-decoration: underline; }
   .movie h2 { font-size:17px; }
   .movie small { color:#5f6e91; font-size:13px; display:block; margin-top:3px; }
   .movie .primary { color:white; font-size:14px; background:#405ce1; }
@@ -36,6 +42,7 @@
   .movie .primary:disabled { opacity:.7; }
   .movie .primary svg { width:18px; height:18px; }
   .movie .stage { display:grid; grid-template-columns:minmax(0, 2.5fr) minmax(190px,1fr); gap:24px; background:white; border-radius:12px; padding:20px; margin-top:16px; align-items:center; }
+  .movie .stage.solo { grid-template-columns: minmax(0, 800px); justify-content: center; }
   .stage iframe { display:block; border:0; width:100%; aspect-ratio:8/5; pointer-events:none; }
   .desc { font-size:16px; line-height:1.85; max-width:460px; }
   .desc p { margin: 0; overflow-wrap:anywhere; }
