@@ -22,15 +22,26 @@ ATTRIBUTES = frozenset(
 
 
 def extract_figure(result: str) -> str | None:
-    """限定绘图回执中的单个 SVG，检查通过后返回原始文本。"""
-    # 题目查询也会复用裸图筛选，回执解析才需要反向引用标签提取逻辑。
-    from app.question_module.question_service import extract_tag
+    """从元素说明后的裸图或旧标签回执中提取单个静态 SVG 原文。"""
+    if "<has_figure>" in result:
+        # 旧回执明确无图时不能回退到裸图解析。
+        from app.question_module.question_service import extract_tag
 
-    if extract_tag(result, "has_figure") != "true":
-        logger.warning("upload_figure skipped=no_figure")
-        return None
-    svg = extract_tag(result, "figure_svg")
-    if not svg or result.count("<figure_svg>") != 1 or result.count("</figure_svg>") != 1:
+        if result.count("<has_figure>") != 1 or extract_tag(result, "has_figure") != "true":
+            logger.warning("upload_figure skipped=no_figure")
+            return None
+        svg = extract_tag(result, "figure_svg")
+        if result.count("<figure_svg>") != 1 or result.count("</figure_svg>") != 1:
+            logger.warning("upload_figure skipped=invalid_envelope")
+            return None
+    else:
+        # 仅丢弃前置文字，保留从首个根标签到末尾的全部内容交给 XML 筛选。
+        outline, opening, drawing = result.rstrip().partition("<svg")
+        if "<" in outline or "\x00" in outline:
+            logger.warning("upload_figure skipped=invalid_envelope")
+            return None
+        svg = opening + drawing
+    if not svg or result.count("<svg") != 1:
         logger.warning("upload_figure skipped=invalid_envelope")
         return None
     reason = svg_error(svg)
