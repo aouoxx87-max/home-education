@@ -22,47 +22,40 @@ ATTRIBUTES = frozenset(
 
 
 def extract_figure(result: str) -> str | None:
-    """从元素说明后的裸图或旧标签回执中提取单个静态 SVG 原文。"""
-    if "<has_figure>" in result:
-        # 旧回执明确无图时不能回退到裸图解析。
-        from app.question_module.question_service import extract_tag
-
-        if result.count("<has_figure>") != 1 or extract_tag(result, "has_figure") != "true":
-            logger.warning("upload_figure skipped=no_figure")
-            return None
-        svg = extract_tag(result, "figure_svg")
-        if result.count("<figure_svg>") != 1 or result.count("</figure_svg>") != 1:
-            logger.warning("upload_figure skipped=invalid_envelope")
-            return None
-    else:
-        # 仅丢弃前置文字，保留从首个根标签到末尾的全部内容交给 XML 筛选。
-        outline, opening, drawing = result.rstrip().partition("<svg")
-        if "<" in outline or "\x00" in outline:
-            logger.warning("upload_figure skipped=invalid_envelope")
-            return None
-        svg = opening + drawing
-    if not svg or result.count("<svg") != 1:
-        logger.warning("upload_figure skipped=invalid_envelope")
-        return None
-    reason = svg_error(svg)
-    if reason:
-        logger.warning("upload_figure skipped=%s", reason)
-        return None
+    """只在模型入口移除前置元素说明或旧回执外壳。"""
+    outline, opening, body = result.strip().partition("<")
+    candidate = opening + body
+    if candidate.startswith("<has_figure>"):
+        # 旧回执明确无图时，不能改从正文中寻找 SVG。
+        match = re.fullmatch(
+            r"<has_figure>\s*true\s*</has_figure>\s*"
+            r"(?:<figure_outline>[^<]*</figure_outline>\s*)?"
+            r"<figure_svg>(.*)</figure_svg>",
+            candidate,
+            re.DOTALL,
+        )
+        candidate = match[1] if match else None
+    svg = None if "\x00" in outline else safe_svg(candidate)
+    if svg is None:
+        logger.warning("upload_figure skipped=missing_or_invalid_svg")
     return svg
 
 
-def svg_error(svg: str) -> str | None:
-    """筛选单个裸 SVG，返回固定拒绝原因，不依赖绘图回执或记录原文。"""
+def safe_svg(value: object) -> str | None:
+    """入库和审核读取共用裸 SVG 筛选，只去除根元素外的空白。"""
+    if not isinstance(value, str):
+        return None
+    svg = value.strip()
     if not svg.startswith("<svg") or not svg.endswith("</svg>"):
-        return "invalid_envelope"
-    # 在解析前拒绝 DTD、实体声明和处理指令，避免展开或解析外部引用。
+        return None
+    # XML 解析器负责拒绝多个根节点，解析前禁用声明、实体和处理指令。
     if any(token in svg for token in ("<!DOCTYPE", "<!ENTITY", "<![CDATA[", "<?", "\x00")):
-        return "unsafe_xml"
+        return None
     try:
         root = ElementTree.fromstring(svg)
     except (ElementTree.ParseError, UnicodeError):
-        return "malformed_svg"
-    return None if safe_drawing(root) else "unsupported_svg"
+        return None
+    return svg if safe_drawing(root) else None
 
 
 def safe_drawing(root: ElementTree.Element) -> bool:

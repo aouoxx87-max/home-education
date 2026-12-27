@@ -74,7 +74,7 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 
 `origin_id` 对应上传卡的 `question_id`，是 1 至 9223372036854775807 的整数，GET 使用无前导零的十进制文本。前端只接受 JavaScript 安全整数。参数或字段缺失、重复、多余、类型不符均返回 400。保存仅接受 `application/json`（其他类型返回 415），请求体上限 2 MiB（超限返回 413）。题目不存在时查询和保存均返回 404，存储异常返回 500。所有响应禁止缓存。
 
-审核查询直接筛选同一行的裸 `t_question.svg`，不要求绘图回执的外围标签。复用绘图时的静态元素和属性白名单，无效、空白或不安全的内容返回 null。浏览器使用独立的 `image/svg+xml` Blob 和 `img` 加载，不将 SVG 源码注入页面，切题或离开时释放对象地址。
+`t_question.svg` 只存单个完整的 `<svg>…</svg>`。写入和审核读取共用 `safe_svg`，仅去除根元素外的空白，保留 viewBox、尺寸、虚线、折线、旋转文字和中文标注原文。模型说明和旧回执标签只在绘图入口处理。审核查询遇到非裸图、空白或不安全的内容返回 null，不改写历史记录。浏览器使用独立的 `image/svg+xml` Blob 和 `img` 加载，不将 SVG 源码注入页面，切题或离开时释放对象地址。
 
 保存只按唯一的 `t_question.origin_id` 更新四项和 UTC `update_time`，不插入题目，不提交或改写 `svg`、`user_prompt` 和 `context`，保留原图、状态、难度及其他字段。正文按原文写入，包括换行、反斜杠、美元符和 Markdown。主动清空保存为非 NULL 空串，读取不从旧识别结果回退。
 

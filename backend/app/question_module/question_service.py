@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from threading import Lock
 from typing import Never
 
-from app.llm_module.figure import draw_upload, drawing_prompt, svg_error
+from app.llm_module.figure import draw_upload, drawing_prompt, safe_svg
 from app.llm_module.llm_service import ModelError, PictureService
 from app.upload_module import upload_dao
 
@@ -78,13 +78,13 @@ def query_question(origin_id: int) -> dict:
         raise ReviewMissing("暂无识别结果")
     item = dict(row)
     context = item.pop("prompt_context")
+    # 版本必须基于库中原值，先算版本再去除 SVG 外围空白或隐藏不安全的图。
     item["figure_version"] = figure_version(item)
     item["user_prompt"], item["prompt_source"] = review_prompt(
         item["user_prompt"], context, item["question_text"]
     )
-    svg = item["svg"]
-    if not isinstance(svg, str) or svg_error(svg.strip()):
-        item["svg"] = None
+
+    item["svg"] = safe_svg(item["svg"])
     return item
 
 
