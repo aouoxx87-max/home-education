@@ -1,4 +1,4 @@
-import { queryQuestion, type Question } from './question'
+import { MissingQuestion, queryQuestion, type Question } from './question'
 import { options } from './request'
 
 export const labels = { pending: '待复习', reviewing: '复习中', mastered: '已掌握' }
@@ -14,7 +14,14 @@ export type Card = Pick<Question, 'id' | 'origin_id' | 'question_text' | 'diffic
 export type Overview = { counts: Counts; subjects: Subject[]; recent: Card[] }
 export type Page = { scope_total: number; items: Card[]; tags: string[]; counts: Counts; total: number }
 export type Change = { id: number; from_status: Status; to_status: Status }
-export type Detail = Question & { review_status: Status }
+export type Detail = Question & { review_status: Status; content_version: string; record_text: string }
+export type Step = {
+  title: string
+  explanation: string
+  formula: string
+  source_ref: string
+  highlights: string[]
+}
 export class Conflict extends Error {}
 
 /** 错题本沿用同源标记和超时，冲突交给页面重新读取，不自动重发。 */
@@ -76,10 +83,11 @@ export async function questions(query: string, signal: AbortSignal): Promise<Pag
 
 /** 全文只复用审核查询，额外核对题目主键及复习状态。 */
 export async function detail(id: number, origin: number, signal: AbortSignal): Promise<Detail> {
-  const item = await queryQuestion(origin, signal)
-  if (item.id !== id || !('review_status' in item) ||
-      typeof item.review_status !== 'string' || !Object.hasOwn(labels, item.review_status)) throw new Error()
-  return item as Detail
+  const item = await queryQuestion(origin, signal) as Detail
+  if (item.id !== id) throw new MissingQuestion()
+  if (!Object.hasOwn(labels, item.review_status) || typeof item.record_text !== 'string' ||
+      !validContentVersion(item.content_version)) throw new Error()
+  return item
 }
 
 /** 回执对应本次条件写入才能作为撤销依据。 */
@@ -100,4 +108,53 @@ export async function deleteQuestion(id: number) {
   if (response.status === 204) return 'deleted'
   if (response.status === 404 && (await response.json()).detail === '题目不存在') return 'missing'
   throw new Error('删除题目失败')
+}
+
+/** 只接受服务端生成的内容摘要。 */
+function validContentVersion(version: unknown) {
+  return typeof version === 'string' && /^[0-9a-f]{64}$/.test(version)
+}
+
+export class DetailError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message)
+  }
+}
+
+/** 同源提交单项修改或生成请求，回执须属于当前题目。 */
+async function submit(path: 'record' | 'stem' | 'animation', body: { id: number; [key: string]: unknown },
+                      signal: AbortSignal, version?: string) {
+  const response = await fetch('/notebook/' + path, {
+    ...options,
+    method: 'POST',
+    headers: { ...options.headers, 'Content-Type': 'application/json', ...(version && { 'If-Match': '"' + version + '"' }) },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(path === 'animation' ? 330_000 : 30_000)]),
+    body: JSON.stringify(body),
+  })
+  const data = await response.json()
+  if (!response.ok) throw new DetailError(typeof data.detail === 'string' ? data.detail : '请求失败', response.status)
+  if (data?.id !== body.id) throw new Error()
+  return data
+}
+
+/** 题干单独提交，禁止从详情页写回审核的其余字段。 */
+export async function saveStem(id: number, question_text: string, version: string, signal: AbortSignal) {
+  const data = await submit('stem', { id, question_text }, signal, version)
+  if (!validContentVersion(data.content_version)) throw new Error()
+  return data.content_version as string
+}
+
+/** 记录可显式保存为空。 */
+export async function saveRecord(id: number, record_text: string, signal: AbortSignal) {
+  await submit('record', { id, record_text }, signal)
+}
+
+/** 只接收当前版本的文本步骤，不从模型回执读取脚本、图形或播放指令。 */
+export async function generateSteps(item: Detail, signal: AbortSignal): Promise<Step[]> {
+  const data = await submit('animation', { id: item.id }, signal, item.content_version)
+  if (data.content_version !== item.content_version || !Array.isArray(data.steps) || !data.steps.length ||
+      !data.steps.every((step: Step) => typeof step.title === 'string' && typeof step.explanation === 'string' &&
+        typeof step.formula === 'string' && /^(question_text|analysis|answer_text):\d+$/.test(step.source_ref) &&
+        strings(step.highlights))) throw new Error()
+  return data.steps
 }

@@ -20,6 +20,7 @@ def ensure_schema(db: sqlite3.Connection) -> None:
     optional = {
         **CONTEXT_COLUMNS,
         "user_prompt": "TEXT",
+        "record_text": "TEXT NOT NULL DEFAULT ''",
         "review_status": """TEXT NOT NULL DEFAULT 'pending'
             CHECK (review_status IN ('pending', 'reviewing', 'mastered'))""",
     }
@@ -112,7 +113,7 @@ def save_question(db: sqlite3.Connection, question: Question) -> None:
 def query_review(db: sqlite3.Connection, origin_id: int) -> sqlite3.Row | None:
     """按唯一来源读取审核字段与配图，缺失提示词时供服务层提取原题干。"""
     return db.execute(
-        """SELECT id, origin_id, review_status, difficulty_stars, svg, user_prompt,
+        """SELECT id, origin_id, review_status, record_text, difficulty_stars, svg, user_prompt,
                   CASE WHEN user_prompt IS NULL THEN context END AS prompt_context,
                   COALESCE(tags, '') AS tags,
                   COALESCE(question_text, '') AS question_text,

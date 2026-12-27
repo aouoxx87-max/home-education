@@ -23,7 +23,7 @@ function reviewOrigin(hash: string) {
 /** 用已有哈希导航承载审核页，历史记录只保留列表位置。 */
 export function App() {
   const [hash, setHash] = useState(location.hash)
-  const page = hash.startsWith('#mistakes?') ? pages[1] : pages.find(page => page.hash === hash) ?? pages[0]
+  const page = hash.startsWith('#mistakes?') || hash.startsWith('#notebook/detail') ? pages[1] : pages.find(page => page.hash === hash) ?? pages[0]
   const origin = reviewOrigin(hash)
   const dirty = useRef(false)
   const scroll = useRef<number>(history.state?.uploadScroll ?? 0)
@@ -50,7 +50,7 @@ export function App() {
       }
       scroll.current = history.state?.uploadScroll ?? (origin !== undefined ? scroll.current : 0)
       setHash(next)
-      if (next.split(/[?&]origin=/)[0] !== hash.split(/[?&]origin=/)[0]) window.scrollTo(0, 0)
+      window.scrollTo(0, 0)
     }
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)

@@ -1,3 +1,4 @@
+import { publishUpdate } from './notebookEvents'
 import { options } from './request'
 
 export type Fields = { tags: string; question_text: string; answer_text: string; analysis: string }
@@ -59,6 +60,7 @@ export async function saveQuestion(item: Question, signal: AbortSignal) {
   const body = JSON.stringify({ origin_id, tags, question_text, answer_text, analysis })
   const receipt = await (await request('save', signal, body)).json()
   if (receipt?.origin_id !== origin_id || receipt.id !== item.id) throw new Error()
+  publishUpdate({ type: 'content', id: item.id })
 }
 
 /** 对照原图时只接受指定来源的二进制图片。 */
@@ -95,5 +97,6 @@ export async function regenerateFigure(
     receipt.user_prompt !== prompt || receipt.prompt_source !== 'recorded' ||
     typeof receipt.svg !== 'string' || !receipt.svg.trim() || !validVersion(receipt.figure_version)
   ) throw new Error()
+  publishUpdate({ type: 'content', id: item.id })
   return receipt
 }

@@ -1,10 +1,14 @@
 import sqlite3
+from threading import Lock
 
 from app.llm_module.figure import safe_svg
+from app.llm_module.llm_service import ModelError, PictureService
+from app.question_module.question_service import content_version
 from app.upload_module import upload_dao
 
 from . import notebook_dao
-from .notebook_model import ListQuery, ReviewChange
+from .animation import build_steps
+from .notebook_model import ListQuery, RecordEdit, ReviewChange, StemEdit
 
 
 def overview() -> dict:
@@ -64,3 +68,59 @@ def delete_question(question_id: int) -> None:
     with upload_dao.database() as db:
         if not notebook_dao.delete_question(db, question_id):
             raise MissingQuestion
+
+
+class ContentConflict(Exception):
+    """题干、答案、解析或配图已改变。"""
+
+
+def current_material(db: sqlite3.Connection, question_id: int, version: str) -> dict:
+    """按主键读取素材并核对版本，禁止借原图编号定位重新识别的题。"""
+    row = notebook_dao.lesson_material(db, question_id)
+    if row is None:
+        raise MissingQuestion
+    if content_version(row) != version:
+        raise ContentConflict
+    return dict(row)
+
+
+def save_stem(edit: StemEdit, version: str) -> dict:
+    """在同一写锁内核对内容并更新题干，不改动审核其他字段与配图。"""
+    with upload_dao.database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        material = current_material(db, edit.id, version)
+        notebook_dao.update_stem(db, edit.id, edit.question_text)
+    material["question_text"] = edit.question_text
+    return {"id": edit.id, "content_version": content_version(material)}
+
+
+def save_record(edit: RecordEdit) -> dict:
+    """独立保存本题个人记录，缺题不插入。"""
+    with upload_dao.database() as db:
+        if not notebook_dao.update_record(db, edit.id, edit.record_text):
+            raise MissingQuestion
+    return {"id": edit.id}
+
+
+_generating: set[int] = set()
+_generation_lock = Lock()
+
+
+def animation(question_id: int, version: str, pictures: PictureService) -> dict:
+    """按题去重，在两个短读快照之间生成讲解，返回前再次核对素材。"""
+    with _generation_lock:
+        if question_id in _generating:
+            raise ModelError(409, "本题正在生成讲解，请勿重复提交")
+        _generating.add(question_id)
+    try:
+        with upload_dao.database() as db:
+            material = current_material(db, question_id, version)
+        if not material["analysis"].strip():
+            raise ModelError(422, "请先在题目审核页补充解析")
+        steps = build_steps(material, pictures)
+        with upload_dao.database() as db:
+            current_material(db, question_id, version)
+        return {"id": question_id, "content_version": version, "steps": steps}
+    finally:
+        with _generation_lock:
+            _generating.remove(question_id)

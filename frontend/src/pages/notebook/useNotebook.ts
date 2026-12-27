@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { Conflict, deleteQuestion, labels, review, type Change } from '../../api/notebook'
+import { MissingQuestion } from '../../api/question'
 import { publishUpdate, subscribeUpdates } from '../../api/notebookEvents'
 
 export type Actions = ReturnType<typeof useReview>
@@ -8,7 +9,7 @@ type Notice = { message: string; undo?: Change }
 /** 切换查询或收到写入通知时立即取消旧读请求，区分删除未成功和已删除但重读失败。 */
 export function useResource<T>(key: string, actions: Actions, read: (signal: AbortSignal) => Promise<T>) {
   const { revision, removed } = actions
-  const [result, setResult] = useState<{ key: string; revision: number; data?: T; error?: string }>()
+  const [result, setResult] = useState<{ key: string; revision: number; data?: T; error?: string; missing?: boolean }>()
   const synced = useRef(removed)
   const load = useEffectEvent(read)
   useLayoutEffect(() => {
@@ -18,16 +19,20 @@ export function useResource<T>(key: string, actions: Actions, read: (signal: Abo
       if (signal.aborted) return
       synced.current = removed
       setResult({ key, revision, data })
-    }).catch(() => {
+    }).catch(reason => {
       if (signal.aborted) return
       const error = synced.current !== removed ? '题目已删除，刷新失败' : '加载失败，请稍后重试'
-      setResult({ key, revision, error })
+      const missing = reason instanceof MissingQuestion
+      setResult(old => ({
+        key, revision, error, missing,
+        data: !missing && key.startsWith('detail:') && old?.key === key ? old.data : undefined,
+      }))
     })
     return () => controller.abort()
   }, [key, revision, removed])
   const data = result?.key === key ? result.data : undefined
   const loading = key !== result?.key || revision !== result.revision
-  return { data, loading, error: loading ? undefined : result.error }
+  return { data, loading, missing: result?.missing, error: loading ? undefined : result.error }
 }
 
 /** 复习保留一份可撤销回执，删除按题号独立加锁。 */
@@ -55,9 +60,15 @@ export function useReview() {
       }
       refresh()
     })
+    /** 从后台返回时重新取得题目版本，编辑器保留本地草稿。 */
+    function visible() {
+      if (!document.hidden) refresh()
+    }
+    document.addEventListener('visibilitychange', visible)
     window.addEventListener('focus', refresh)
     return () => {
       unsubscribe()
+      document.removeEventListener('visibilitychange', visible)
       window.removeEventListener('focus', refresh)
     }
   }, [])

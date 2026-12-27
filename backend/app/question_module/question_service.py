@@ -80,6 +80,7 @@ def query_question(origin_id: int) -> dict:
     context = item.pop("prompt_context")
     # 版本必须基于库中原值，先算版本再去除 SVG 外围空白或隐藏不安全的图。
     item["figure_version"] = figure_version(item)
+    item["content_version"] = content_version(item)
     item["user_prompt"], item["prompt_source"] = review_prompt(
         item["user_prompt"], context, item["question_text"]
     )
@@ -187,3 +188,9 @@ def drawing_source(origin_id: int, version: str | None) -> sqlite3.Row:
     if version is not None and version != figure_version(row):
         raise DrawingConflict("配图已更新，请刷新后核对")
     return row
+
+
+def content_version(item: dict | sqlite3.Row) -> str:
+    """只绑定题号、讲解素材和模板，复习状态及个人记录不影响版本。"""
+    values = [item[key] for key in ("id", "question_text", "analysis", "answer_text", "svg")]
+    return hashlib.sha256(json.dumps(["lesson-v1", *values], default=str).encode()).hexdigest()

@@ -3,9 +3,10 @@ import {
   ArrowLeft, ChevronDown, ChevronRight, FlaskConical, History, Plus, Search, Sigma, SlidersHorizontal,
 } from 'lucide-react'
 import { labels, overview, questions, type Counts, type Subject } from '../../api/notebook'
-import { Cards, LoadState, QuestionDialog, Toast } from './Questions'
+import { Cards, LoadState, Toast } from './Questions'
 import { useResource, useReview, type Actions } from './useNotebook'
 import './notebook.css'
+import { DetailPage } from './DetailPage'
 
 const initial = { keyword: '', tag: '', difficulty: '', review_status: '', sort: 'latest', page: 1, filters: false }
 const pageSize = 12
@@ -13,30 +14,37 @@ const tabs = Object.entries({ '': '全部', ...labels })
 const add = <a className="primary" href="#upload"><Plus size={18} />添加错题</a>
 const subjects = ['数学', '语文', '英语', '科学']
 
-/** 用 subject 是否存在区分总览与跨科列表，详情叠加在原页面上。 */
+/** 总览、列表和独立详情共享复习及删除回执。 */
 export default function Notebook({ hash }: { hash: string }) {
-  const base = hash.split(/[?&]origin=/)[0]
-  const params = new URLSearchParams(hash.split('?')[1])
+  const [route, query] = hash.split('?')
+  const params = new URLSearchParams(query)
   const subject = params.get('subject')
-  const id = Number(params.get('id'))
-  const origin = Number(params.get('origin'))
-  const opened = Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(origin) && origin > 0
   const actions = useReview()
-
   return <main className="notebook">
-    {subject === null ? <Overview actions={actions} /> :
-      <List key={base} subject={subject} actions={actions} />}
-    {opened ? <QuestionDialog key={origin + '-' + id} base={base} id={id} origin={origin} actions={actions} /> :
-      <Toast actions={actions} />}
+    {route === '#notebook/detail' ? <DetailPage key={hash} params={params} actions={actions} /> :
+      subject === null ? <Overview actions={actions} /> : <List key={hash} subject={subject} actions={actions} />}
+    <Toast actions={actions} />
   </main>
 }
 
-/** 首次取齐卡片后恢复历史位置，之后只记录当前历史项，避免刷新复习进度时跳回。 */
+/** 返回优先定位原卡，其次找同页相邻题，删空末页后使用前一页最后一题。 */
 function usePosition(ready: boolean) {
-  const saved = useRef<number | undefined>(history.state?.notebookScroll)
+  const saved = useRef(history.state)
   useLayoutEffect(() => {
     if (!ready) return
-    if (saved.current !== undefined) window.scrollTo(0, saved.current)
+    const anchor = saved.current?.anchor
+    if (anchor) {
+      const cards = [...document.querySelectorAll<HTMLElement>('.notebook [data-question]')]
+      const neighbor = [anchor.id, anchor.next, anchor.previous]
+        .map(id => cards.find(card => card.dataset.question === String(id))).find(Boolean)
+      const earlier = history.state?.notebookFilters?.page < saved.current.notebookFilters?.page
+      const target = neighbor ?? cards[earlier ? cards.length - 1 : Math.min(anchor.index, cards.length - 1)]
+      if (target) {
+        target.querySelector<HTMLButtonElement>('.open-card')?.focus({ preventScroll: true })
+        window.scrollBy(0, target.getBoundingClientRect().top - anchor.offset)
+      }
+      history.replaceState({ ...history.state, anchor: undefined, notebookScroll: window.scrollY }, '')
+    } else if (saved.current?.notebookScroll !== undefined) window.scrollTo(0, saved.current.notebookScroll)
     saved.current = undefined
     /** 记录滚动位置，跳转到其他历史记录后不再写入。 */
     function remember() {
@@ -116,8 +124,8 @@ function List({ subject, actions }: { subject: string; actions: Actions }) {
   if (review_status) params.set('review_status', review_status)
   const query = params.toString()
   const { data, loading, error } = useResource(query, actions, signal => questions(query, signal))
-  usePosition(!!data)
   const pages = data ? Math.max(1, Math.ceil(data.total / pageSize)) : 1
+  usePosition(!!data && page <= pages)
   const active = Number(!!difficulty) + Number(!!tag)
   const [scope, setScope] = useState<{ tags: string[]; total: number }>()
 

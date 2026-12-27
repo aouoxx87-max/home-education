@@ -145,13 +145,7 @@ body:has(.notebook) { background: #f5f7fc; }
   dialog::backdrop { background: #192c554d; }
   .dialog-content { padding: 26px 28px; }
   dialog .close { color: var(--mut); top: 22px; }
-  .detail-meta { margin-top: 17px; }
-  dialog .stem { margin: 20px 0; }
-  dialog .figure, dialog .figure img { height: 190px; }
   dialog .actions { margin-top: 20px; justify-content: flex-end; }
-  .answer { background: #f0f4ff; padding: 16px 18px; border-radius: 12px; color: #294696; margin-top: 16px; }
-  .answer h3 { font-size: 15px; margin-bottom: 6px; }
-  .answer h3:not(:first-child) { margin-top: 16px; }
   .toast { max-width: 94vw; width: max-content; }
   .toast button:enabled:hover { color: white; }
 

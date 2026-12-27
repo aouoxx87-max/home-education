@@ -101,3 +101,28 @@ def delete_question(db: sqlite3.Connection, question_id: int) -> bool:
         "UPDATE t_original_question SET status=0 WHERE question_id=?", (row["origin_id"],)
     )
     return True
+
+
+def lesson_material(db: sqlite3.Connection, question_id: int) -> sqlite3.Row | None:
+    """仅取讲解及版本需要的列，空文本口径与详情查询保持一致。"""
+    return db.execute(
+        """SELECT id, COALESCE(question_text, '') AS question_text,
+                  COALESCE(analysis, '') AS analysis, COALESCE(answer_text, '') AS answer_text, svg
+           FROM t_question WHERE id=?""",
+        (question_id,),
+    ).fetchone()
+
+
+def update_stem(db: sqlite3.Connection, question_id: int, text: str) -> None:
+    """在已核对版本的写事务内只改题干和更新时间。"""
+    db.execute(
+        "UPDATE t_question SET question_text=?, update_time=CURRENT_TIMESTAMP WHERE id=?",
+        (text, question_id),
+    )
+
+
+def update_record(db: sqlite3.Connection, question_id: int, text: str) -> bool:
+    """仅替换本题的个人记录，题目不存在时不补写。"""
+    return db.execute(
+        "UPDATE t_question SET record_text=? WHERE id=?", (text, question_id)
+    ).rowcount == 1

@@ -28,11 +28,28 @@ class ListQuery(BaseModel):
         return int(value)
 
 
-class ReviewChange(BaseModel):
-    """一次状态迁移或撤销，由调用方提供它实际看到的原状态。"""
+class QuestionKey(BaseModel):
+    """详情操作只按题目主键定位。"""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
     id: int = Field(ge=1, le=2**63 - 1)
+
+
+class StemEdit(QuestionKey):
+    """只修改当前题干，保留换行和公式原文。"""
+
+    question_text: str
+
+
+class RecordEdit(QuestionKey):
+    """个人记录允许空串。"""
+
+    record_text: str
+
+
+class ReviewChange(QuestionKey):
+    """一次状态迁移或撤销，由调用方提供它实际看到的原状态。"""
+
     from_status: Status
     to_status: Status

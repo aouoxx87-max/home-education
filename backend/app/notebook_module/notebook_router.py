@@ -7,11 +7,12 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import ValidationError
 
+from app.llm_module.llm_service import ModelError
 from app.question_module.question_router import unique_fields
 from app.request_guard import same_origin
 
 from . import notebook_service
-from .notebook_model import ListQuery, ReviewChange
+from .notebook_model import ListQuery, QuestionKey, RecordEdit, ReviewChange, StemEdit
 
 
 class NotebookRoute(APIRoute):
@@ -29,6 +30,10 @@ class NotebookRoute(APIRoute):
                 return JSONResponse({"detail": "题目不存在"}, 404)
             except notebook_service.ReviewConflict as exc:
                 return JSONResponse({"detail": "复习状态已变化", "review_status": exc.args[0]}, 409)
+            except notebook_service.ContentConflict:
+                return JSONResponse({"detail": "题目内容已变化，请核对后再操作"}, 409)
+            except ModelError as exc:
+                return JSONResponse({"detail": exc.detail}, exc.status_code)
             except sqlite3.Error:
                 return JSONResponse({"detail": "错题本暂不可用，请稍后重试"}, 500)
 
@@ -52,8 +57,8 @@ async def read_query(request: Request) -> ListQuery:
         raise HTTPException(400, "请检查查询参数") from None
 
 
-async def read_change(request: Request) -> ReviewChange:
-    """仅接受有界的 UTF-8 JSON 和严格的题目编号、原状态、目标状态。"""
+async def read_body(request: Request, model: type[QuestionKey], limit: int):
+    """限定 JSON 类型、体积及字段，拒绝重复键和非法 Unicode。"""
     if request.query_params:
         raise HTTPException(400, "不接受查询参数")
     types = request.headers.getlist("content-type")
@@ -61,17 +66,26 @@ async def read_change(request: Request) -> ReviewChange:
         raise HTTPException(415, "请提交 JSON")
     body = bytearray()
     async for chunk in request.stream():
-        if len(body) + len(chunk) > 1024:
-            raise HTTPException(413, "复习请求过长")
+        if len(body) + len(chunk) > limit:
+            raise HTTPException(413, "请求内容过长")
         body.extend(chunk)
     try:
         payload = json.loads(body.decode("utf-8"), object_pairs_hook=unique_fields)
-        change = ReviewChange.model_validate(payload)
-        if change.from_status == change.to_status:
-            raise ValueError
-        return change
+        value = model.model_validate(payload)
+        for field in payload.values():
+            if isinstance(field, str):
+                field.encode("utf-8")
+        return value
     except (ValueError, RecursionError):
-        raise HTTPException(400, "请检查题目编号及复习状态") from None
+        raise HTTPException(400, "请检查题目编号及请求字段") from None
+
+
+async def read_change(request: Request) -> ReviewChange:
+    """只接收合法且不同的前后复习状态。"""
+    change = await read_body(request, ReviewChange, 1024)
+    if change.from_status == change.to_status:
+        raise HTTPException(400, "复习状态未变化")
+    return change
 
 
 @router.get("/overview", dependencies=[Depends(read_query)])
@@ -113,3 +127,49 @@ def delete_question(question_id: int = Depends(read_question_id)):
     """删除指定题目，保留来源原图，事务提交后返回空回执。"""
     notebook_service.delete_question(question_id)
     return Response(status_code=204)
+
+
+def read_version(request: Request) -> str:
+    """只接受唯一带双引号的内容版本，拒绝通配符。"""
+    versions = request.headers.getlist("if-match")
+    if len(versions) != 1 or not re.fullmatch(r'"[0-9a-f]{64}"', versions[0]):
+        raise HTTPException(400, "请提供有效的题目内容版本")
+    return versions[0][1:-1]
+
+
+async def read_stem(request: Request) -> StemEdit:
+    """按原文接收非空白题干。"""
+    edit = await read_body(request, StemEdit, 2 * 1024 * 1024)
+    if not edit.question_text.strip():
+        raise HTTPException(400, "题干不能为空")
+    return edit
+
+
+async def read_record(request: Request) -> RecordEdit:
+    """接收可清空的个人多行记录。"""
+    return await read_body(request, RecordEdit, 2 * 1024 * 1024)
+
+
+async def read_animation(request: Request) -> QuestionKey:
+    """生成请求仅接收题目 ID，素材从已保存内容读取。"""
+    return await read_body(request, QuestionKey, 1024)
+
+
+@router.post("/stem")
+def stem(edit: StemEdit = Depends(read_stem), version: str = Depends(read_version)):
+    """核对版本后只保存题干，返回新版本。"""
+    return JSONResponse(notebook_service.save_stem(edit, version))
+
+
+@router.post("/record")
+def record(edit: RecordEdit = Depends(read_record)):
+    """独立保存错题记录。"""
+    return JSONResponse(notebook_service.save_record(edit))
+
+
+@router.post("/animation")
+def animation(
+    request: Request, key: QuestionKey = Depends(read_animation), version: str = Depends(read_version)
+):
+    """显式生成当前版本的结构化讲解，不写库。"""
+    return JSONResponse(notebook_service.animation(key.id, version, request.state.pictures))
