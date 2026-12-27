@@ -18,6 +18,7 @@ class Question:
     question_text: str | None = field(default=None, repr=False)
     answer_text: str | None = field(default=None, repr=False)
     analysis: str | None = field(default=None, repr=False)
+    user_prompt: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True, repr=False)

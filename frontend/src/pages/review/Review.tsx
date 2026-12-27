@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { ArrowLeft, Copy, Expand, Image, Pencil, Save, Star, Tag } from 'lucide-react'
 import { MissingQuestion, queryImage, queryQuestion, saveQuestion, type Fields, type Question } from '../../api/question'
 import { Dialog } from '../../components/dialog'
+import { FigurePanel } from './FigurePanel'
 import { Markdown } from './Markdown'
 import './review.css'
 
@@ -76,13 +77,14 @@ function Editor({ initial, dirty }: { initial: Question; dirty: RefObject<boolea
   const [draft, setDraft] = useState(initial)
   const [snapshots, setSnapshots] = useState<Partial<Fields>>({})
   const [viewing, view] = useState(false)
+  const [drawingDirty, setDrawingDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [notice, notify] = useState('')
   const writing = useRef<AbortController | null>(null)
   const changed = (Object.keys(labels) as Field[]).some(field => draft[field] !== saved[field])
 
   useLayoutEffect(() => {
-    dirty.current = changed || saving
+    dirty.current = changed || saving || drawingDirty
     /** 刷新或关闭窗口时交给浏览器确认。 */
     function warn(event: BeforeUnloadEvent) {
       event.preventDefault()
@@ -93,7 +95,7 @@ function Editor({ initial, dirty }: { initial: Question; dirty: RefObject<boolea
       dirty.current = false
       window.removeEventListener('beforeunload', warn)
     }
-  }, [dirty, changed, saving])
+  }, [dirty, changed, saving, drawingDirty])
   useLayoutEffect(() => () => writing.current?.abort(), [])
 
   /** 锁定整次提交，失败保留全部编辑状态及取消快照。 */
@@ -184,12 +186,7 @@ function Editor({ initial, dirty }: { initial: Question; dirty: RefObject<boolea
                 <button className="review-link" onClick={() => view(true)}><Expand size={15} />对照原图</button>
               </div>
             </Panel>
-            <section className="review-panel">
-              <div className="panel-heading"><h2>配图</h2></div>
-              {draft.svg
-                ? <QuestionFigure key={draft.origin_id} svg={draft.svg} />
-                : <p className="review-muted">暂无配图</p>}
-            </section>
+            <FigurePanel initial={initial} onDirty={setDrawingDirty} viewOriginal={() => view(true)} />
             <Panel field="answer_text" {...controls('answer_text')} />
           </div>
           <Panel field="analysis" {...controls('analysis')} />
@@ -244,30 +241,6 @@ function Panel({ field, editing, value, change, actions, children }: PanelProps)
       {children}
     </section>
   )
-}
-
-/** 只在隔离的图片中加载本题配图，成功解码前不占版面。 */
-function QuestionFigure({ svg }: { svg: string }) {
-  const ref = useRef<HTMLImageElement>(null)
-  const [failed, setFailed] = useState(false)
-  useLayoutEffect(() => {
-    if (failed) return
-    const image = ref.current!
-    // 独立 XML 图片需要 SVG 命名空间；仅为缺省的历史裸图补上声明。
-    const source = svg.replace(/^<svg(?=\s|>)(?![^>]*\sxmlns\s*=)/, '<svg xmlns="http://www.w3.org/2000/svg"')
-    const url = URL.createObjectURL(new Blob([source], { type: 'image/svg+xml' }))
-    image.hidden = true
-    image.onload = () => { image.hidden = false }
-    image.onerror = () => setFailed(true)
-    image.src = url
-    return () => {
-      image.onload = image.onerror = null
-      image.removeAttribute('src')
-      URL.revokeObjectURL(url)
-    }
-  }, [svg, failed])
-  if (failed) return <p className="review-muted" role="status">配图暂不可用</p>
-  return <img ref={ref} className="review-figure" alt="题目配图" hidden />
 }
 
 /** 弹窗独占 Blob URL，关闭或切题时废弃请求并释放图片。 */

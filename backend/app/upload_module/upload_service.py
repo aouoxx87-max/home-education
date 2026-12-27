@@ -13,7 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from app.llm_module.figure import extract_figure
+from app.llm_module.figure import draw_upload, drawing_prompt
 from app.llm_module.llm_service import ModelError, PictureService
 from app.question_module import question_dao, question_service
 from app.question_module.question_model import Question
@@ -232,8 +232,9 @@ def with_figure(
         raise UploadError(404, "题卡已删除")
 
     try:
-        result = pictures.generate_picture(question.question_text, upload=(image, mime))
+        prompt = drawing_prompt(question.question_text)
+        svg = draw_upload(pictures, image, mime, prompt)
     except ModelError as exc:
         logger.warning("upload_figure skipped=model_error status=%d", exc.status_code)
         return question
-    return replace(question, svg=extract_figure(result))
+    return replace(question, svg=svg, user_prompt=prompt) if svg else question

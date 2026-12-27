@@ -16,8 +16,9 @@ CONTEXT_COLUMNS = {
 
 
 def ensure_schema(db: sqlite3.Connection) -> None:
-    """在调用方的初始化事务中新建题目表或仅追加缺失的解析列。"""
-    definitions = ", ".join(f"{name} {sql}" for name, sql in CONTEXT_COLUMNS.items())
+    """在启动事务中追加缺失列，成功绘图提示词不参与历史提取。"""
+    optional = {**CONTEXT_COLUMNS, "user_prompt": "TEXT"}
+    definitions = ", ".join(f"{name} {sql}" for name, sql in optional.items())
     # 原图可独立删除，origin_id 仅保留来源编号。
     db.execute(f"""CREATE TABLE IF NOT EXISTS t_question(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -30,9 +31,9 @@ def ensure_schema(db: sqlite3.Connection) -> None:
         update_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         {definitions})""")
     columns = {row[1] for row in db.execute("PRAGMA table_info(t_question)")}
-    if {field.name for field in fields(Question)} - CONTEXT_COLUMNS.keys() - columns:
+    if {field.name for field in fields(Question)} - optional.keys() - columns:
         raise RuntimeError("题目表结构不兼容，请检查已有数据库")
-    for name, sql in CONTEXT_COLUMNS.items():
+    for name, sql in optional.items():
         if name not in columns:
             db.execute(f"ALTER TABLE t_question ADD COLUMN {name} {sql}")
 
@@ -82,15 +83,16 @@ def fill_missing(
 def save_question(db: sqlite3.Connection, question: Question) -> None:
     """在调用方的完成事务中插入题目原文及解析结果，禁止覆盖已有题目。"""
     result = db.execute(
-        """INSERT INTO t_question(origin_id, subject, tags, context, svg,
+        """INSERT INTO t_question(origin_id, subject, tags, context, svg, user_prompt,
                                   difficulty_stars, sub_questions, question_text, answer_text, analysis)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             question.origin_id,
             question.subject,
             question.tags,
             question.context,
             question.svg,
+            question.user_prompt,
             question.difficulty_stars,
             question.sub_questions,
             question.question_text,
@@ -103,9 +105,11 @@ def save_question(db: sqlite3.Connection, question: Question) -> None:
 
 
 def query_review(db: sqlite3.Connection, origin_id: int) -> sqlite3.Row | None:
-    """按唯一来源读取同一行的审核字段和配图，不依赖原图或返回 context。"""
+    """按唯一来源读取审核字段与配图，缺失提示词时供服务层提取原题干。"""
     return db.execute(
-        """SELECT id, origin_id, difficulty_stars, svg, COALESCE(tags, '') AS tags,
+        """SELECT id, origin_id, difficulty_stars, svg, user_prompt,
+                  CASE WHEN user_prompt IS NULL THEN context END AS prompt_context,
+                  COALESCE(tags, '') AS tags,
                   COALESCE(question_text, '') AS question_text,
                   COALESCE(answer_text, '') AS answer_text, COALESCE(analysis, '') AS analysis
            FROM t_question WHERE origin_id = ?""",
@@ -132,3 +136,30 @@ def update_review(db: sqlite3.Connection, edit: ReviewEdit) -> int | None:
         (edit.tags, edit.question_text, edit.answer_text, edit.analysis, edit.origin_id),
     ).fetchone()
     return row[0] if row else None
+
+
+def drawing_snapshot(db: sqlite3.Connection, origin_id: int) -> sqlite3.Row | None:
+    """在发起绘图前读取题目、当前配图版本及其唯一绑定的原图。"""
+    return db.execute(
+        """SELECT q.id, q.origin_id, q.svg, q.user_prompt, o.image
+           FROM t_question AS q LEFT JOIN t_original_question AS o
+           ON o.question_id = q.origin_id WHERE q.origin_id = ?""",
+        (origin_id,),
+    ).fetchone()
+
+
+def replace_drawing(
+    db: sqlite3.Connection, previous: sqlite3.Row, svg: str, user_prompt: str
+) -> bool:
+    """只在双编号、原图字节和旧配图记录均未变化时原子替换配图与提示词。"""
+    result = db.execute(
+        """UPDATE t_question SET svg=?, user_prompt=?, update_time=CURRENT_TIMESTAMP
+           WHERE id=? AND origin_id=? AND svg IS ? AND user_prompt IS ?
+             AND EXISTS (SELECT 1 FROM t_original_question AS o
+                         WHERE o.question_id=t_question.origin_id AND o.image=?)""",
+        (
+            svg, user_prompt, previous["id"], previous["origin_id"],
+            previous["svg"], previous["user_prompt"], previous["image"],
+        ),
+    )
+    return result.rowcount == 1

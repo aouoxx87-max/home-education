@@ -32,7 +32,7 @@ export default defineConfig({
     port: Number(process.env.XINGYA_VITE_PORT ?? 5173),
     fs: { deny: ['.env', '.env.*', '*.{crt,pem,sqlite3,sqlite3-*}', '**/.git/**', '**/.vision-private/**'] },
     proxy: {
-      '^/question/(?:query|save)(?:[?]|$)': { target: backend, changeOrigin: false },
+      '^/question/(?:query|save|regenerate)(?:[?]|$)': { target: backend, changeOrigin: false },
       '^/upload(?:/(?:query|identify|delete))?(?:[?]|$)': { target: backend, changeOrigin: false },
     },
   },

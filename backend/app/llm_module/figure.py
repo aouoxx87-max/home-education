@@ -2,6 +2,9 @@ import logging
 import re
 from xml.etree import ElementTree
 
+from . import picture_system_prompt
+from .llm_service import QUESTION, PictureService, data_url
+
 logger = logging.getLogger(__name__)
 
 SVG_NAMESPACE = "{http://www.w3.org/2000/svg}"
@@ -80,3 +83,21 @@ def safe_attribute(name: str, value: str) -> bool:
         return bool(re.fullmatch(r"none|url\(\s*#[\w.-]+\s*\)", value.strip()))
     # 属性值已由 XML 解码，禁止 CSS 转义、注释和 URL。
     return not re.search(r"url\s*\(|\\|/\*|@|:", value, re.IGNORECASE)
+
+
+def drawing_prompt(question_text: str) -> str:
+    """用按卡绘图的原始模板构造完整提示词，供首次绘图和历史默认值共用。"""
+    return f"{QUESTION}题目详细内容为：{question_text}"
+
+
+def draw_upload(
+    pictures: PictureService, image: bytes, mime: str, user_prompt: str
+) -> str | None:
+    """沿用绘图系统提示词和共享客户端，将指定原图与完整提示词原样发送一次。"""
+    result = pictures._run(
+        "generate",
+        picture_system_prompt.system_prompt,
+        user_prompt,
+        lambda: data_url(image, mime),
+    )
+    return extract_figure(result)

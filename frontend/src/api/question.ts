@@ -1,24 +1,39 @@
 import { options } from './request'
 
 export type Fields = { tags: string; question_text: string; answer_text: string; analysis: string }
-export type Question = Fields & {
+export type Figure = {
+  readonly svg: string | null
+  user_prompt: string
+  prompt_source: 'recorded' | 'default' | 'empty'
+  figure_version: string
+}
+export type Question = Fields & Figure & {
   id: number
   origin_id: number
   difficulty_stars: number | null
-  readonly svg: string | null
 }
 
 export class MissingQuestion extends Error {}
 
 /** 只向本机同源接口请求，超时后由用户主动重试。 */
-async function request(path: string, signal: AbortSignal, body?: string) {
+async function request(path: string, signal: AbortSignal, body?: string, version?: string) {
   const response = await fetch('/question/' + path, {
     ...options,
     ...(body === undefined ? {} : {
-      method: 'POST', headers: { ...options.headers, 'Content-Type': 'application/json' }, body,
+      method: 'POST',
+      headers: {
+        ...options.headers,
+        'Content-Type': 'application/json',
+        ...(version ? { 'If-Match': '"' + version + '"' } : {}),
+      },
+      body,
     }),
-    signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(version ? 330_000 : 30_000)]),
   })
+  if (version && response.status !== 200) {
+    const error = await response.json()
+    throw new DrawingError(typeof error.detail === 'string' ? error.detail : '生成失败，请稍后重试')
+  }
   if (response.status === 404) throw new MissingQuestion()
   if (response.status !== 200) throw new Error()
   return response
@@ -31,7 +46,9 @@ export async function queryQuestion(origin: number, signal: AbortSignal): Promis
   if (
     item?.origin_id !== origin || !Number.isSafeInteger(item.id) || item.id < 1 ||
     ![null, 1, 2, 3, 4, 5].includes(item.difficulty_stars) ||
-    !['tags', 'question_text', 'answer_text', 'analysis'].every(name => typeof item[name] === 'string')
+    !['recorded', 'default', 'empty'].includes(item.prompt_source) ||
+    !validVersion(item.figure_version) ||
+    !['tags', 'question_text', 'answer_text', 'analysis', 'user_prompt'].every(name => typeof item[name] === 'string')
   ) throw new Error()
   return { ...item, svg: typeof item.svg === 'string' ? item.svg.trim() || null : null }
 }
@@ -53,4 +70,25 @@ export async function queryImage(origin: number, signal: AbortSignal) {
     !image.size || !['image/png', 'image/jpeg'].includes(image.type)
   ) throw new Error()
   return image
+}
+
+export class DrawingError extends Error {}
+
+/** 接受服务器按题与配图生成的版本，普通文本保存不会改变它。 */
+function validVersion(value: unknown) {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
+}
+
+/** 只提交来源和确认过的完整提示词，拒绝错题、错词或不完整的成功回执。 */
+export async function regenerateFigure(
+  item: Question, version: string, prompt: string, signal: AbortSignal,
+): Promise<Figure> {
+  const body = JSON.stringify({ origin_id: item.origin_id, user_prompt: prompt })
+  const receipt = await (await request('regenerate', signal, body, version)).json()
+  if (
+    receipt?.id !== item.id || receipt.origin_id !== item.origin_id ||
+    receipt.user_prompt !== prompt || receipt.prompt_source !== 'recorded' ||
+    typeof receipt.svg !== 'string' || !receipt.svg.trim() || !validVersion(receipt.figure_version)
+  ) throw new Error()
+  return receipt
 }

@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
+from app.llm_module.llm_service import ModelError
 from app.request_guard import same_origin
 from app.upload_module.upload_service import UploadError, image_type
 
@@ -29,7 +30,18 @@ class QuestionRoute(APIRoute):
                 return await handle(request)
             except question_service.ReviewMissing as exc:
                 return JSONResponse({"detail": str(exc)}, 404)
-            except (OSError, sqlite3.Error, UploadError):
+            except question_service.DrawingConflict as exc:
+                return JSONResponse({"detail": str(exc)}, 409)
+            except ModelError as exc:
+                detail = {
+                    422: "未返回有效的安全配图，请调整提示词",
+                    503: "绘图服务暂未配置",
+                    504: "生成超时，模型可能仍在处理，请勿立即重发",
+                }.get(exc.status_code, "配图生成失败，请稍后重试")
+                return JSONResponse({"detail": detail}, exc.status_code)
+            except sqlite3.Error:
+                return JSONResponse({"detail": "题目存储失败，请稍后重试"}, 500)
+            except (OSError, UploadError):
                 return JSONResponse({"detail": "题目或原图暂不可用，请稍后重试"}, 500)
 
         return respond
@@ -72,10 +84,10 @@ def query(params: tuple[int, bool] = Depends(query_parameters)):
     )
 
 
-async def read_edit(request: Request) -> ReviewEdit:
+async def read_payload(request: Request, names: set[str]) -> dict:
     """限制 UTF-8 JSON 的类型和总大小，拒绝额外查询参数。"""
     if request.query_params:
-        raise HTTPException(400, "保存不接受查询参数")
+        raise HTTPException(400, "不接受查询参数")
     types = request.headers.getlist("content-type")
     if len(types) != 1 or types[0].partition(";")[0].strip().lower() != "application/json":
         raise HTTPException(415, "请提交 JSON")
@@ -86,9 +98,9 @@ async def read_edit(request: Request) -> ReviewEdit:
         body.extend(chunk)
     try:
         payload = json.loads(body.decode("utf-8"), object_pairs_hook=unique_fields)
-        return parse_edit(payload)
+        return parse_payload(payload, names)
     except (ValueError, RecursionError):
-        raise HTTPException(400, "请提交原图编号和完整的四项文本") from None
+        raise HTTPException(400, "请提交有效的原图编号和完整文本") from None
 
 
 def unique_fields(pairs: list[tuple[str, object]]) -> dict:
@@ -99,18 +111,24 @@ def unique_fields(pairs: list[tuple[str, object]]) -> dict:
     return values
 
 
-def parse_edit(payload: object) -> ReviewEdit:
-    """校验严格整数和四个字符串，仅规范化知识点分隔与空白。"""
-    if not isinstance(payload, dict) or payload.keys() != EDIT_FIELDS:
+def parse_payload(payload: object, names: set[str]) -> dict:
+    """严格校验来源及白名单内的全部文本，保留每个字符串的原文。"""
+    if not isinstance(payload, dict) or payload.keys() != names:
         raise ValueError
     key = payload["origin_id"]
     if type(key) is not int or not 1 <= key <= MAX_ID:
         raise ValueError
-    for name in EDIT_FIELDS - {"origin_id"}:
+    for name in names - {"origin_id"}:
         value = payload[name]
         if not isinstance(value, str):
             raise ValueError
         value.encode("utf-8")  # 拒绝 JSON 转义中未配对的代理码位。
+    return payload
+
+
+async def read_edit(request: Request) -> ReviewEdit:
+    """只接收原有四项审核文本，规范化知识点后构造编辑实体。"""
+    payload = await read_payload(request, EDIT_FIELDS)
     tags = (tag.strip() for tag in re.split("[,，]", payload["tags"]))
     payload["tags"] = ",".join(filter(None, tags))
     return ReviewEdit(**payload)
@@ -120,3 +138,24 @@ def parse_edit(payload: object) -> ReviewEdit:
 def save(edit: ReviewEdit = Depends(read_edit)):
     """仅由显式保存触发，返回题目和原图编号。"""
     return JSONResponse(question_service.save_review(edit))
+
+
+async def read_drawing(request: Request) -> tuple[int, str, str | None]:
+    """拒绝纯空白提示词和非法版本头，保留用户输入的完整提示词。"""
+    data = await read_payload(request, {"origin_id", "user_prompt"})
+    if not data["user_prompt"].strip():
+        raise HTTPException(400, "请填写用户提示词")
+    versions = request.headers.getlist("if-match")
+    if not versions:
+        return data["origin_id"], data["user_prompt"], None
+    if len(versions) != 1 or not re.fullmatch(r'"[0-9a-f]{64}"', versions[0]):
+        raise HTTPException(400, "配图版本无效")
+    return data["origin_id"], data["user_prompt"], versions[0][1:-1]
+
+
+@router.post("/regenerate")
+def regenerate(
+    request: Request, drawing: tuple[int, str, str | None] = Depends(read_drawing)
+):
+    """仅在用户确认后按原图编号绘图，返回本次成功保存的配图与完整提示词。"""
+    return JSONResponse(question_service.regenerate(*drawing, request.state.pictures))

@@ -1,8 +1,13 @@
+import hashlib
 import json
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from threading import Lock
 from typing import Never
 
-from app.llm_module.figure import svg_error
+from app.llm_module.figure import draw_upload, drawing_prompt, svg_error
+from app.llm_module.llm_service import ModelError, PictureService
 from app.upload_module import upload_dao
 
 from . import question_dao
@@ -66,12 +71,17 @@ class ReviewMissing(Exception):
 
 
 def query_question(origin_id: int) -> dict:
-    """返回审核原文和通过静态筛选的配图，不从 context 恢复或补图。"""
+    """读取审核字段、静态配图及提示词来源，不返回完整 context。"""
     with upload_dao.database() as db:
         row = question_dao.query_review(db, origin_id)
     if row is None:
         raise ReviewMissing("暂无识别结果")
     item = dict(row)
+    context = item.pop("prompt_context")
+    item["figure_version"] = figure_version(item)
+    item["user_prompt"], item["prompt_source"] = review_prompt(
+        item["user_prompt"], context, item["question_text"]
+    )
     svg = item["svg"]
     if not isinstance(svg, str) or svg_error(svg.strip()):
         item["svg"] = None
@@ -96,3 +106,84 @@ def save_review(edit: ReviewEdit) -> dict[str, int]:
         if key is None:
             raise ReviewMissing("暂无识别结果")
     return {"id": key, "origin_id": edit.origin_id}
+
+
+def review_prompt(
+    recorded: str | None, context: str | None, saved: str
+) -> tuple[str, str]:
+    """真实记录优先，旧题仅在响应中按识别题干、已保存题干的顺序生成默认值。"""
+    if recorded is not None:
+        return recorded, "recorded"
+    original = extract_tag(context, "question_text") if context else None
+    text = original or saved
+    if not text.strip():
+        return "", "empty"
+    return drawing_prompt(text), "default"
+
+
+def figure_version(item: dict | sqlite3.Row) -> str:
+    """只对配图及其绑定生成版本，独立保存正文不使绘图版本失效。"""
+    values = [item[name] for name in ("id", "origin_id", "svg", "user_prompt")]
+    return hashlib.sha256(json.dumps(values, default=str).encode()).hexdigest()
+
+
+class DrawingConflict(Exception):
+    """同题已在生成，或生成依据的题图绑定已改变。"""
+
+
+# 存储目录由单个应用进程独占。集合锁只保护认领和释放，不串行化模型调用。
+_drawing_lock = Lock()
+_drawing_ids: set[int] = set()
+
+
+@contextmanager
+def claim_drawing(origin_id: int) -> Iterator[None]:
+    """非阻塞认领本题，在异常和正常返回时均释放。"""
+    with _drawing_lock:
+        if origin_id in _drawing_ids:
+            raise DrawingConflict("本题正在生成配图，请勿重复提交")
+        _drawing_ids.add(origin_id)
+    try:
+        yield
+    finally:
+        with _drawing_lock:
+            _drawing_ids.remove(origin_id)
+
+
+def regenerate(
+    origin_id: int, user_prompt: str, version: str | None, pictures: PictureService
+) -> dict:
+    """在事务外绘图，提交前复核快照，成功提交后仅返回配图相关字段。"""
+    from app.upload_module.upload_service import image_type
+
+    with claim_drawing(origin_id):
+        previous = drawing_source(origin_id, version)
+        image = previous["image"]
+        _, mime = image_type(image)
+        svg = draw_upload(pictures, image, mime, user_prompt)
+        if svg is None:
+            raise ModelError(422, "未返回可用的安全配图，请调整提示词")
+        with upload_dao.database() as db:
+            if not question_dao.replace_drawing(db, previous, svg, user_prompt):
+                raise DrawingConflict("原图已删除或配图已变化，请刷新后核对")
+        result = {
+            "id": previous["id"],
+            "origin_id": origin_id,
+            "svg": svg,
+            "user_prompt": user_prompt,
+            "prompt_source": "recorded",
+        }
+        return {**result, "figure_version": figure_version(result)}
+
+
+def drawing_source(origin_id: int, version: str | None) -> sqlite3.Row:
+    """在可能产生费用前拒绝缺题、缺图或陈旧版本，读取后立即释放连接。"""
+    with upload_dao.database() as db:
+        row = question_dao.drawing_snapshot(db, origin_id)
+    if row is None:
+        raise ReviewMissing("暂无识别结果")
+    if row["image"] is None:
+        raise ReviewMissing("原图已删除，无法重新生成配图")
+    if version is not None and version != figure_version(row):
+        raise DrawingConflict("配图已更新，请刷新后核对")
+    return row
