@@ -88,3 +88,16 @@ def change_status(db: sqlite3.Connection, change: ReviewChange) -> str | None:
         return change.from_status
     row = db.execute("SELECT review_status FROM t_question WHERE id=?", (change.id,)).fetchone()
     return row[0] if row else None
+
+
+def delete_question(db: sqlite3.Connection, question_id: int) -> bool:
+    """仅使用本次实际删行返回的来源，防止旧请求复位重新识别后的原图。"""
+    row = db.execute(
+        "DELETE FROM t_question WHERE id=? RETURNING origin_id", (question_id,)
+    ).fetchone()
+    if row is None:
+        return False
+    db.execute(
+        "UPDATE t_original_question SET status=0 WHERE question_id=?", (row["origin_id"],)
+    )
+    return True

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CircleCheck, Clock, RefreshCw, Star } from 'lucide-react'
+import { CircleCheck, Clock, RefreshCw, Star, X } from 'lucide-react'
 import { detail, labels, type Card, type Status } from '../../api/notebook'
 import { Dialog } from '../../components/dialog'
 import { QuestionFigure } from '../../components/QuestionFigure'
@@ -14,8 +14,8 @@ export function Cards({ items, actions, cross, recent = false, loading }: {
   items: Card[]; actions: Actions; cross: boolean; recent?: boolean; loading: boolean
 }) {
   return <div className="grid" aria-busy={loading}>
-    {items.map(item => <article key={item.id} className={'card ' + item.review_status}>
-      <div className="between">
+    {items.filter(item => !actions.removed.has(item.id)).map(item => <article key={item.id} className={'card ' + item.review_status}>
+      <div className="between card-head">
         <div className="group">
           {cross && <span className="kind" data-subject={item.subject}>{item.subject}</span>}
           <Pill status={item.review_status} />
@@ -24,7 +24,11 @@ export function Cards({ items, actions, cross, recent = false, loading }: {
         <span className="meta">#{item.id}　<time dateTime={item.create_time}
           title={new Date(item.create_time).toLocaleString()}>{date.format(new Date(item.create_time))}</time></span>
       </div>
-      <button className="open-card" aria-label={'查看题目 #' + item.id} onClick={() => openDetail(item)} />
+      <button type="button" className="delete-question" title="删除题目" aria-label={'删除题目 #' + item.id}
+        disabled={actions.deleting.has(item.id)} onClick={() => actions.discard(item.id)}>
+        <X size={13} strokeWidth={2.2} aria-hidden="true" />
+      </button>
+      <button className="open-card" disabled={actions.deleting.has(item.id)} aria-label={'查看题目 #' + item.id} onClick={() => openDetail(item)} />
       <div className="stem"><Markdown source={item.question_text} /></div>
       {item.svg && <Figure key={item.svg} svg={item.svg} />}
       <div className="foot"><div className="between">
@@ -48,7 +52,7 @@ export function QuestionDialog({ id, origin, base, actions }: {
 }) {
   const [expanded, expand] = useState(false)
   const [seen, setSeen] = useState(false)
-  const { data: item, loading, failed } = useResource(String(id), actions.revision,
+  const { data: item, loading, error } = useResource(String(id), actions,
     signal => detail(id, origin, signal))
 
   /** 直接打开详情链接时不把用户带离站点。 */
@@ -67,9 +71,12 @@ export function QuestionDialog({ id, origin, base, actions }: {
     }
   }
 
+  if (actions.removed.has(id)) return <Dialog title={'题目 #' + id} onClose={close}>
+    <p role="status">题目已删除</p>
+  </Dialog>
   const subject = history.state?.cardSubject || new URLSearchParams(base.split('?')[1]).get('subject')
   return <Dialog title={(subject ? subject + ' · ' : '') + '题目 #' + id} onClose={close}>
-    {!item && <LoadState failed={failed} retry={actions.refresh} />}
+    {!item && <LoadState error={error} retry={actions.refresh} />}
     {item && <>
       <div className="between detail-meta">
         <Pill status={item.review_status} /><Stars value={item.difficulty_stars} />
@@ -96,14 +103,14 @@ export function Toast({ actions }: { actions: Actions }) {
   if (!actions.notice) return null
   const { message, undo } = actions.notice
   return <div className="toast" role="status">
-    {message}{undo && <button disabled={actions.busy} onClick={() => actions.change(undo, true)}>撤销</button>}
+    {message}{undo && <button disabled={actions.busy || actions.deleting.has(undo.id)} onClick={() => actions.change(undo, true)}>撤销</button>}
   </div>
 }
 
 /** 加载失败时提供显式重试。 */
-export function LoadState({ failed, retry }: { failed: boolean; retry: () => void }) {
+export function LoadState({ error, retry }: { error?: string; retry: () => void }) {
   return <div className="empty" role="status">
-    {failed ? <>加载失败，请稍后重试<br /><button className="link" onClick={retry}>重试</button></> : '正在加载…'}
+    {error ? <>{error}<br /><button className="link" onClick={retry}>重试</button></> : '正在加载…'}
   </div>
 }
 
@@ -113,7 +120,7 @@ function Mark({ item, actions, full, loading }: {
 }) {
   const mastered = item.review_status === 'mastered'
   const Icon = mastered ? RefreshCw : CircleCheck
-  return <button className={full ? 'primary' : 'mark'} disabled={actions.busy || loading}
+  return <button className={full ? 'primary' : 'mark'} disabled={actions.busy || loading || actions.deleting.has(item.id)}
     onClick={() => actions.change({
       id: item.id, from_status: item.review_status, to_status: mastered ? 'pending' : 'mastered',
     })}>

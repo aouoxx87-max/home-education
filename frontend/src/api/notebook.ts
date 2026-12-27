@@ -89,3 +89,15 @@ export async function review(change: Change): Promise<Change> {
       data.to_status !== change.to_status) throw new Error()
   return data
 }
+
+/** 删除只使用题目主键，明确的缺题响应表示其他页面已删。 */
+export async function deleteQuestion(id: number) {
+  const response = await fetch('/notebook/delete?id=' + id, {
+    ...options,
+    method: 'DELETE',
+    signal: AbortSignal.timeout(30_000),
+  })
+  if (response.status === 204) return 'deleted'
+  if (response.status === 404 && (await response.json()).detail === '题目不存在') return 'missing'
+  throw new Error('删除题目失败')
+}

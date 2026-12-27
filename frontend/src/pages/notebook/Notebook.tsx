@@ -51,7 +51,7 @@ function usePosition(ready: boolean) {
 
 /** 按原型中的常用学科顺序展示真实分组，其他学科按收录顺序追加。 */
 function Overview({ actions }: { actions: Actions }) {
-  const { data, loading, failed } = useResource('overview', actions.revision, overview)
+  const { data, loading, error } = useResource('overview', actions, overview)
   usePosition(!!data)
   const counts = data?.counts
   const sorted = data?.subjects.slice().sort((a, b) => rank(a.subject) - rank(b.subject))
@@ -64,7 +64,7 @@ function Overview({ actions }: { actions: Actions }) {
       </div>
       {add}
     </div>
-    {!data ? <LoadState failed={failed} retry={actions.refresh} /> : <>
+    {!data ? <LoadState error={error} retry={actions.refresh} /> : <>
       <div className="subjects">{sorted?.map(item => <SubjectCard key={item.subject} item={item} />)}</div>
       <div className="heading">
         <div className="row"><History size={21} /><h2>最近收录</h2></div>
@@ -115,7 +115,7 @@ function List({ subject, actions }: { subject: string; actions: Actions }) {
   if (tag) params.set('tag', tag)
   if (review_status) params.set('review_status', review_status)
   const query = params.toString()
-  const { data, loading, failed } = useResource(query, actions.revision, signal => questions(query, signal))
+  const { data, loading, error } = useResource(query, actions, signal => questions(query, signal))
   usePosition(!!data)
   const pages = data ? Math.max(1, Math.ceil(data.total / pageSize)) : 1
   const active = Number(!!difficulty) + Number(!!tag)
@@ -148,7 +148,8 @@ function List({ subject, actions }: { subject: string; actions: Actions }) {
     setForm(initial)
   }
 
-  const count = data?.scope_total ?? scope?.total
+  const count = error ? undefined : data?.scope_total ?? scope?.total
+  const tags = data?.tags ?? scope?.tags ?? []
   return <>
     <div className="hero">
       <div className="row">
@@ -179,7 +180,8 @@ function List({ subject, actions }: { subject: string; actions: Actions }) {
     {filters && <div className="filters">
       <label>知识点　<select value={tag} onChange={event => update({ tag: event.target.value })}>
         <option value="">全部知识点</option>
-        {(data?.tags ?? scope?.tags ?? []).map(value => <option key={value}>{value}</option>)}
+        {tag && !tags.includes(tag) && <option>{tag}</option>}
+        {tags.map(value => <option key={value}>{value}</option>)}
       </select></label>
       <label>难度　<select value={difficulty} onChange={event => update({ difficulty: event.target.value })}>
         <option value="">全部难度</option>
@@ -194,7 +196,7 @@ function List({ subject, actions }: { subject: string; actions: Actions }) {
       </button>)}
       <span className="meta" aria-live="polite">{data && '显示 ' + data.total + ' 道'}</span>
     </div>
-    {!data ? <LoadState failed={failed} retry={actions.refresh} /> :
+    {!data ? <LoadState error={error} retry={actions.refresh} /> :
       data.total === 0 ? <div className="empty">{count === 0 ? '还没有收录错题' : <>
         没有符合条件的错题<br /><button onClick={clear} className="link">查看全部题目</button>
       </>}</div> : <>

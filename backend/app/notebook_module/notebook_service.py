@@ -57,3 +57,10 @@ def review(change: ReviewChange) -> dict:
         if previous != change.from_status:
             raise ReviewConflict(previous)
     return {"id": change.id, "from_status": previous, "to_status": change.to_status}
+
+
+def delete_question(question_id: int) -> None:
+    """在同一事务删除题目并复位原图，缺题时不再操作其历史来源。"""
+    with upload_dao.database() as db:
+        if not notebook_dao.delete_question(db, question_id):
+            raise MissingQuestion

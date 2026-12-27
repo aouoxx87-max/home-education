@@ -1,7 +1,8 @@
 import json
+import re
 import sqlite3
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import ValidationError
@@ -89,3 +90,26 @@ def question_page(query: ListQuery = Depends(read_query)):
 def review(change: ReviewChange = Depends(read_change)):
     """在用户所见状态仍有效时更新复习进度。"""
     return JSONResponse(notebook_service.review(change))
+
+
+async def read_question_id(request: Request) -> int:
+    """只接受唯一的题目主键，拒绝非空正文和超出 SQLite 范围的编号。"""
+    params = request.query_params
+    raw = params.get("id", "")
+    if (
+        len(params.multi_items()) != 1
+        or not re.fullmatch(r"[1-9][0-9]{0,18}", raw)
+        or int(raw) > 2**63 - 1
+    ):
+        raise HTTPException(400, "请提供唯一有效的题目编号")
+    async for chunk in request.stream():
+        if chunk:
+            raise HTTPException(400, "删除题目不接受请求体")
+    return int(raw)
+
+
+@router.delete("/delete", status_code=204)
+def delete_question(question_id: int = Depends(read_question_id)):
+    """删除指定题目，保留来源原图，事务提交后返回空回执。"""
+    notebook_service.delete_question(question_id)
+    return Response(status_code=204)

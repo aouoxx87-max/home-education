@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { subscribeUpdates } from '../../api/notebookEvents'
 import {
   deleteOriginal,
   identifyOriginal,
@@ -76,7 +77,11 @@ export function useRecent() {
 
   useEffect(() => {
     void refresh()
+    const unsubscribe = subscribeUpdates(update => {
+      if (update.type === 'delete') void refresh()
+    })
     return () => {
+      unsubscribe()
       reading.current?.abort()
       checking.current?.abort()
       for (const job of jobs.current.values()) job.controller.abort()
