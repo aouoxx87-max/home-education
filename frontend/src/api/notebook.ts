@@ -14,13 +14,11 @@ export type Card = Pick<Question, 'id' | 'origin_id' | 'question_text' | 'diffic
 export type Overview = { counts: Counts; subjects: Subject[]; recent: Card[] }
 export type Page = { scope_total: number; items: Card[]; tags: string[]; counts: Counts; total: number }
 export type Change = { id: number; from_status: Status; to_status: Status }
-export type Detail = Question & { review_status: Status; content_version: string; record_text: string }
-export type Step = {
-  title: string
-  explanation: string
-  formula: string
-  source_ref: string
-  highlights: string[]
+export type Detail = Question & {
+  review_status: Status
+  content_version: string
+  record_text: string
+  svg_animation: string | null
 }
 export class Conflict extends Error {}
 
@@ -86,6 +84,7 @@ export async function detail(id: number, origin: number, signal: AbortSignal): P
   const item = await queryQuestion(origin, signal) as Detail
   if (item.id !== id) throw new MissingQuestion()
   if (!Object.hasOwn(labels, item.review_status) || typeof item.record_text !== 'string' ||
+      !(item.svg_animation === null || typeof item.svg_animation === 'string') ||
       !validContentVersion(item.content_version)) throw new Error()
   return item
 }
@@ -149,12 +148,10 @@ export async function saveRecord(id: number, record_text: string, signal: AbortS
   await submit('record', { id, record_text }, signal)
 }
 
-/** 只接收当前版本的文本步骤，不从模型回执读取脚本、图形或播放指令。 */
-export async function generateSteps(item: Detail, signal: AbortSignal): Promise<Step[]> {
+/** 仅接收同题同版本且已持久化的动画。 */
+export async function generateAnimation(item: Detail, signal: AbortSignal): Promise<string> {
   const data = await submit('animation', { id: item.id }, signal, item.content_version)
-  if (data.content_version !== item.content_version || !Array.isArray(data.steps) || !data.steps.length ||
-      !data.steps.every((step: Step) => typeof step.title === 'string' && typeof step.explanation === 'string' &&
-        typeof step.formula === 'string' && /^(question_text|analysis|answer_text):\d+$/.test(step.source_ref) &&
-        strings(step.highlights))) throw new Error()
-  return data.steps
+  if (data.content_version !== item.content_version || typeof data.svg_animation !== 'string' ||
+      !data.svg_animation) throw new Error()
+  return data.svg_animation
 }

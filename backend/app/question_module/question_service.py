@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from threading import Lock
 from typing import Never
 
+from app.llm_module.animation_svg import safe_animation
 from app.llm_module.figure import draw_upload, drawing_prompt, safe_svg
 from app.llm_module.llm_service import ModelError, PictureService
 from app.upload_module import upload_dao
@@ -85,6 +86,7 @@ def query_question(origin_id: int) -> dict:
         item["user_prompt"], context, item["question_text"]
     )
 
+    item["svg_animation"] = safe_animation(item["svg_animation"])
     item["svg"] = safe_svg(item["svg"])
     return item
 
@@ -192,5 +194,5 @@ def drawing_source(origin_id: int, version: str | None) -> sqlite3.Row:
 
 def content_version(item: dict | sqlite3.Row) -> str:
     """只绑定题号、讲解素材和模板，复习状态及个人记录不影响版本。"""
-    values = [item[key] for key in ("id", "question_text", "analysis", "answer_text", "svg")]
-    return hashlib.sha256(json.dumps(["lesson-v1", *values], default=str).encode()).hexdigest()
+    values = [item[key] or "" for key in ("question_text", "analysis", "answer_text")]
+    return hashlib.sha256(json.dumps(["smil-v1", item["id"], *values, item["svg"]], default=str).encode()).hexdigest()

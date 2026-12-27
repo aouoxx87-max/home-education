@@ -17,7 +17,7 @@ from openai import (
     OpenAIError,
 )
 
-from . import picture_system_prompt, question_system_prompt
+from . import picture_system_prompt, question_system_prompt, video_system_prompt
 
 IMAGE_PATH = Path("/Users/bytedance/Desktop/应用题.png")
 QUESTION = "请按系统规则处理输入材料。"
@@ -67,19 +67,23 @@ class PictureService:
             image_url if upload is None else lambda: data_url(*upload),
         )
 
+    def generate_animation(self, user_prompt: str) -> str:
+        """仅向共享客户端传入动画提示词原文和本题 JSON，不构造图片输入。"""
+        return self._run("animation", video_system_prompt.system_prompt, user_prompt)
+
     def _run(
         self,
-        operation: Literal["identify", "generate"],
+        operation: Literal["identify", "generate", "animation"],
         system_prompt: str,
         instruction: str,
-        source: Callable[[], str],
+        source: Callable[[], str] | None = None,
     ) -> str:
         """执行一次模型请求，诊断记录仅含操作、超时阶段或上游状态以及耗时。"""
         started = monotonic()
         try:
             client, url = self.prepare_request(source)
             return request_text(client, url, system_prompt, instruction)
-        except (APITimeoutError, TimeoutError) as exc:
+        except (APITimeoutError, httpx.TimeoutException, TimeoutError) as exc:
             logger.warning(
                 "model_request operation=%s timeout_phase=%s elapsed_ms=%d",
                 operation,
@@ -97,6 +101,7 @@ class PictureService:
             raise ModelError(502, "识别服务请求失败") from None
         except (
             OpenAIError,
+            httpx.HTTPError,
             OSError,
             RuntimeError,
             ValueError,
@@ -105,15 +110,15 @@ class PictureService:
         ):
             raise ModelError(502, "识别服务请求失败") from None
 
-    def prepare_request(self, source: Callable[[], str]) -> tuple[OpenAI, str]:
-        """首次按密钥、图片、客户端的顺序初始化，后续只重读图片。"""
+    def prepare_request(self, source: Callable[[], str] | None) -> tuple[OpenAI, str | None]:
+        """首次按密钥、输入、客户端的顺序初始化，纯文本请求的图片地址为空。"""
         with self._lock:
             if self.client is None:
                 key = api_key()
-                url = source()
+                url = source() if source else None
                 self.client = create_client(key)
                 return self.client, url
-        return self.client, source()
+        return self.client, source() if source else None
 
     def close(self) -> None:
         """应用停止接收请求后释放已创建的连接池。"""
@@ -121,7 +126,7 @@ class PictureService:
             self.client.close()
 
 
-def timeout_phase(exc: APITimeoutError | TimeoutError) -> str:
+def timeout_phase(exc: APITimeoutError | httpx.TimeoutException | TimeoutError) -> str:
     """从 SDK 保留的 HTTPX 异常原因识别阶段，缺乏证据时不推断为读取超时。"""
     if not isinstance(exc, APITimeoutError):
         return "unknown"
@@ -174,15 +179,15 @@ def data_url(data: bytes, mime: str) -> str:
     return f"data:{mime};base64,{encoded}"
 
 
-def request_text(client: OpenAI, url: str, system_prompt: str, instruction: str) -> str:
-    """发起一次模型请求，检查完成状态并保留响应原文。"""
+def request_text(client: OpenAI, url: str | None, system_prompt: str, instruction: str) -> str:
+    """单次请求仅在有图片时附带图片输入，检查完成状态并保留响应原文。"""
     response = client.responses.create(
         model="ep-20260810212613-7jpn6",
         input=[
             {"role": "system", "content": system_prompt},
             {
                 "role": "user",
-                "content": [
+                "content": instruction if url is None else [
                     {"type": "input_image", "image_url": url},
                     {"type": "input_text", "text": instruction},
                 ],

@@ -35,10 +35,10 @@
   .movie .primary:hover { background:#2745ce; }
   .movie .primary:disabled { opacity:.7; }
   .movie .primary svg { width:18px; height:18px; }
-  .movie .stage { display:grid; grid-template-columns:44% minmax(0,1fr); gap:24px; background:white; border-radius:12px; padding:20px; margin-top:16px; align-items:center; }
-  .stage .scene { text-align:center; }
+  .movie .stage { display:grid; grid-template-columns:minmax(0, 2.5fr) minmax(190px,1fr); gap:24px; background:white; border-radius:12px; padding:20px; margin-top:16px; align-items:center; }
+  .stage iframe { display:block; border:0; width:100%; aspect-ratio:8/5; pointer-events:none; }
   .desc { font-size:16px; line-height:1.85; max-width:460px; }
-  .desc b { font-size:19px; display:block; margin-bottom:5px; }
+  .desc p { margin: 0; overflow-wrap:anywhere; }
   .movie .tracks { display:flex; gap:9px; margin-top:16px; }
   .note { padding:20px 24px; }
   textarea { display:block; width:100%; padding:13px 15px; line-height:1.65; border:1px solid #d8dfec; border-radius:10px; outline-color:#96a7fa; background:#fdfdff; resize:vertical; margin:14px 0 13px; min-height:72px; font-size:15px; }
@@ -73,25 +73,9 @@
   [role=alert] { color: #a93742; margin: 8px 0; }
   dialog p { margin-top: 16px; font-size: 15px; }
   dialog .red, dialog .red:enabled:hover { background: #cb3544; }
-  .scene { height: 210px; position: relative; }
-  .scene > svg, .scene > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-  .desc h3 { font-size: 19px; margin-bottom: 5px; }
-  .desc .rich-text { font-size: 16px; }
-  .source, .equation {
-    padding: 12px; border-radius: 9px; background-color: #f6f8fc;
-    background-image: linear-gradient(90deg,#e2eaff,#ececff); background-repeat: no-repeat;
-  }
-  .source { max-height: 240px; overflow: auto; }
-  .equation { margin-top: 12px; text-align: center; }
-  .equation .katex-display { margin: 0; padding: 2px 0; }
-  .quantities { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
-  .quantities > span {
-    min-width: 0; border-radius: 8px; padding: 4px 10px; margin-top: 12px;
-    font-weight: 650; color: #2544b9; background: #e8efff;
-  }
   .tracks { flex-wrap: wrap; }
   .tracks button {
-    position: relative; flex: 1 1 128px; padding: 10px 0 0; text-align: left; justify-content: flex-start;
+    position: relative; flex: 1 1 95px; padding: 10px 0 0; text-align: left; justify-content: flex-start;
     color: #586783; font-size: 13px; white-space: normal;
   }
   .tracks button::before, .tracks span { content: ''; position: absolute; inset: 0 0 auto; height: 4px; border-radius: 4px; background: #dce1f7; }

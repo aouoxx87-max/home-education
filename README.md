@@ -4,7 +4,7 @@
 
 **所有能打开本页的人都可以查看最近六张原图、发起识别、删除题卡，也可以按来源编号查看、编辑历史题目并对照仍保留的原图。** 本机不同使用者共享同一个库。原图及其元数据会完整保留，请先遮挡姓名、学校等个人信息。六张是展示上限，更早的记录仍然保留，删除后从历史记录补位。保存结果不明时先刷新并核对，避免重复上传。
 
-「错题截图」支持预览、替换、移除和确认保存。「试卷截图」暂未开放。点题卡图片可放大和切换，左上角圆圈 × 会直接删除该编号原图。**点击「题目识别」或在审核页点击「确认生成」会把对应原图发送到方舟，可能产生费用。详情页点击「生成动画讲解」会发送已保存的题干、解析、答案和安全 SVG，也可能产生费用。** 删除不能撤回已发送的请求。按卡识别成功后会在本机保存完整识别原文。需要配图的题目可能再发送一次同一张原图和题干，产生额外模型费用。删除原图不会删除已保存的题目。
+「错题截图」支持预览、替换、移除和确认保存。「试卷截图」暂未开放。点题卡图片可放大和切换，左上角圆圈 × 会直接删除该编号原图。**点击「题目识别」或在审核页点击「确认生成」会把对应原图发送到方舟，可能产生费用。详情页点击「生成动画讲解」会发送已保存的题干、解析、答案和静态 SVG，也可能产生费用。** 删除不能撤回已发送的请求。按卡识别成功后会在本机保存完整识别原文。需要配图的题目可能再发送一次同一张原图和题干，产生额外模型费用。删除原图不会删除已保存的题目。
 
 「练习与考试」「家长总结」暂未开放。四个入口分别使用 `#upload`、`#mistakes`、`#practice`、`#summary`。旧书签 `#math/upload`、历史详情和未知地址均回到上传页。旧的学科、试卷、登录和学习接口已移除。
 
@@ -30,9 +30,9 @@
 
 「错题记录」每题一份，支持多行文本、取消编辑和清空后保存。**本机共享库的使用者均能查看和修改同一题的记录。** 记录不进入列表、模型请求或内容版本，也不参与标准答案与复习状态的更新。多端同时保存记录时以最后一次成功写入为准。
 
-「生成动画讲解」仅按用户点击发起，缺少解析时先提示补充。模型只接收当前已保存的题干、解析、答案和通过静态筛选的 SVG 文本，不读取上传原图、个人记录或完整识别原文，不调用重绘。生成前后均核对内容版本，同题在途时不重复生成。超时或断开连接不能撤回上游请求，不自动重试。
+详情页优先加载本题已有的 SVG 动画，刷新或再次进入不会调用模型。没有有效动画时才显示「生成动画讲解」，缺少解析时先提示补充。只有点击才会提交生成请求。同题在途时不重复生成，超时或断开连接不能撤回上游请求，不自动重试。
 
-讲解按题意生成步骤。前端以单一播放进度同步文字、公式和已有图元的描边或框选，无法定位或没有配图时突出来源条件和关键量。支持暂停、继续、重播，点击步骤跳转并暂停。讲解仅保留在当前页面内存中。离页、删除或内容版本变化时丢弃，切回页面重新同步题目并保留编辑草稿。复习和记录变更不会让讲解失效。
+生成成功后直接显示首帧。播放器按浏览器原生 SMIL 时间轴播放图形和字幕，同步显示旁白文字，不合成语音。可暂停、继续、重播，点击步骤按旁白起始秒数跳转并暂停。离页、删除或内容版本变化时停止旧播放，切回页面重新同步并保留编辑草稿。
 
 ## 错题审核
 
@@ -75,6 +75,7 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 | `question_text` | TEXT，同名标签中的完整题干，含图示段落（若有） |
 | `answer_text` | TEXT，同名标签中的答案 |
 | `analysis` | TEXT，同名标签中的多段解析 |
+| `svg_animation` | TEXT 可空，旧库启动时追加，默认 NULL。保存完整动态 SVG，独立于静态 `svg`，删除随题清除 |
 | `record_text` | TEXT NOT NULL DEFAULT ''，每题一份个人记录，兼容追加，旧题默认空，删除随题清除 |
 | `review_status` | TEXT NOT NULL DEFAULT 'pending'，限定 pending、reviewing、mastered。启动按需加列，新旧题默认待复习。复习只写此列，独立于原图 status，不写 update_time，不增加副本或统计表 |
 
@@ -97,8 +98,8 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 | POST `/notebook/review` | 无查询参数，JSON 仅含整数 `id`、`from_status`、`to_status` | `id`、生效前的 `from_status` 和生效后的 `to_status` |
 | POST `/notebook/stem` | JSON 仅含 `id` 和非空白 `question_text`，必传 `If-Match` | `id` 与新 `content_version` |
 | POST `/notebook/record` | JSON 仅含 `id` 和多行 `record_text`，允许空串 | `id` |
-| POST `/notebook/animation` | JSON 仅含 `id`，必传 `If-Match` | `id`、`content_version`、`steps` |
-| GET `/question/query?origin_id=123` | 唯一原图编号，无请求体 | 200 JSON，含 `id`、`origin_id`、`difficulty_stars`（1–5 或 null）、`svg`（静态 SVG 字符串或 null）和四项可编辑字符串，另含 `review_status`、`record_text`、`content_version`、`user_prompt`、`prompt_source` 和 `figure_version`。四项中的 NULL 返回空串 |
+| POST `/notebook/animation` | JSON 仅含 `id`，必传 `If-Match` | `id`、`content_version`、`svg_animation`（已持久化的完整动画 SVG） |
+| GET `/question/query?origin_id=123` | 唯一原图编号，无请求体 | 200 JSON，含 `id`、`origin_id`、`difficulty_stars`（1–5 或 null）、`svg`（静态 SVG 字符串或 null）和四项可编辑字符串，另含 `svg_animation`（有效动画 SVG 或 null）、`review_status`、`record_text`、`content_version`、`user_prompt`、`prompt_source` 和 `figure_version`。四项中的 NULL 返回空串 |
 | GET `/question/query?origin_id=123&view=image` | 同上，显式指定图片 | 200 原始 JPEG / PNG，响应头 `X-Origin-Id` 对应原图编号。缺少原图返回 404 |
 | POST `/question/regenerate` | 无查询参数，UTF-8 JSON 仅含整数 `origin_id` 和非纯空白字符串 `user_prompt`，上限 2 MiB。页面用 `If-Match` 传双引号包围的 `figure_version` | 200 JSON，含 `id`、`origin_id`、`svg`、`user_prompt`、`prompt_source` 和新 `figure_version` |
 | POST `/question/save` | 无查询参数，UTF-8 JSON 对象，仅含正整数 `origin_id` 及 `tags`、`question_text`、`answer_text`、`analysis` 四个字符串 | 200 JSON，含题目 `id` 和 `origin_id` |
@@ -121,7 +122,15 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 
 `If-Match` 传双引号包裹的 `content_version`。版本由题号、题干、解析、答案、SVG 和讲解模板版本决定，与配图再生成的 `figure_version` 独立。版本冲突或同题正在生成返回 409，缺解析返回 422，无效讲解或上游失败 502，未配置 503，超时 504。
 
-`steps` 是 1–64 个步骤，每步含 `title`、`explanation`、`source_ref`、`formula`、`highlights`。来源引用为字段名和从 0 开始的段落下标；图元按文档顺序从 `g:1` 编号，跳过定义和箭头。仅接受当前材料中的公式、图元或来源段落原文高亮。浏览器使用隔离图片及共享 viewBox 的受控叠层，不将模型代码、HTML 或任意 SVG 注入页面。模型讲解可能有误，请结合原题和标准答案判断。
+后端以 `t_question.id` 读取本题。命中有效动画直接返回，否则在事务外由 `PictureService.generate_animation` 使用 `video_system_prompt.py` 的系统提示词原文和以下 JSON 请求一次模型。尖括号表示数据列，按原值序列化，保留中文、换行、引号、公式及 SVG，NULL 对应 JSON null。不读取原始截图、错题记录或完整 context，不调用重绘。
+
+```json
+{"task":"请为上述题目制作 SVG 动画讲解。","data":{"questionText":"<question_text>","answerText":"<answer_text>","analysis":"<analysis>","figureSvg":"<svg>"}}
+```
+
+只接受 `<svg_animation>` 包裹的单个完整 SVG，限制图元、属性、动画目标、取值和时钟，保留字幕与 `metadata#narration` 的 `begin` 和 `text`。提交前在同一写事务内复核题号与版本，优先复用已有有效结果，仅写入 `svg_animation`，提交成功后返回。详情改题、审核保存或重新生图时，触发器 `invalidate_question_animation` 只在题干、答案、解析或静态图实际改变时清空动画，文本 NULL 与空串视为相同。改标签、复习状态、个人记录或单改绘图提示词不影响缓存。
+
+前端在禁用脚本与外部资源的沙箱内加载 SVG，播放进度取自 SVG 时钟。旁白只提供起点，最后一步按前一段时长保留 4 至 6 秒，同时覆盖实际动画结束时间，最长 40 秒。模型讲解可能有误，请结合原题和标准答案判断。
 
 ### 审核接口
 
@@ -129,7 +138,7 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 
 `t_question.svg` 只存单个完整的 `<svg>…</svg>`。写入和审核读取共用 `safe_svg`，仅去除根元素外的空白，保留 viewBox、尺寸、虚线、折线、旋转文字和中文标注原文。模型说明和旧回执标签只在绘图入口处理。审核查询遇到非裸图、空白或不安全的内容返回 null，不改写历史记录。浏览器使用独立的 `image/svg+xml` Blob 和 `img` 加载，不将 SVG 源码注入页面，切题或离开时释放对象地址。
 
-保存只按唯一的 `t_question.origin_id` 更新四项和 UTC `update_time`，不插入题目，不提交或改写 `svg`、`user_prompt` 和 `context`，保留原图、状态、难度及其他字段。正文按原文写入，包括换行、反斜杠、美元符和 Markdown。主动清空保存为非 NULL 空串，读取不从旧识别结果回退。
+保存只按唯一的 `t_question.origin_id` 更新四项和 UTC `update_time`，不插入题目，不提交或改写 `svg`、`user_prompt` 和 `context`，保留原图、状态和难度。题干、答案或解析发生变化时同步清空动画。正文按原文写入，包括换行、反斜杠、美元符和 Markdown。主动清空保存为非 NULL 空串，读取不从旧识别结果回退。
 
 ### 重新生成配图
 

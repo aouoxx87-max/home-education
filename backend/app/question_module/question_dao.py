@@ -20,6 +20,7 @@ def ensure_schema(db: sqlite3.Connection) -> None:
     optional = {
         **CONTEXT_COLUMNS,
         "user_prompt": "TEXT",
+        "svg_animation": "TEXT",
         "record_text": "TEXT NOT NULL DEFAULT ''",
         "review_status": """TEXT NOT NULL DEFAULT 'pending'
             CHECK (review_status IN ('pending', 'reviewing', 'mastered'))""",
@@ -42,6 +43,18 @@ def ensure_schema(db: sqlite3.Connection) -> None:
     for name, sql in optional.items():
         if name not in columns:
             db.execute(f"ALTER TABLE t_question ADD COLUMN {name} {sql}")
+
+    # 详情改题、审核保存和配图再生成共用失效条件。审核页把缺失文本显示为空串。
+    db.execute("""CREATE TRIGGER IF NOT EXISTS invalidate_question_animation
+        AFTER UPDATE OF question_text, answer_text, analysis, svg ON t_question
+        WHEN OLD.svg_animation IS NOT NULL AND (
+            COALESCE(OLD.question_text, '') IS NOT COALESCE(NEW.question_text, '') OR
+            COALESCE(OLD.answer_text, '') IS NOT COALESCE(NEW.answer_text, '') OR
+            COALESCE(OLD.analysis, '') IS NOT COALESCE(NEW.analysis, '') OR
+            OLD.svg IS NOT NEW.svg)
+        BEGIN
+            UPDATE t_question SET svg_animation=NULL WHERE id=NEW.id;
+        END""")
 
 
 def incomplete_questions(
@@ -113,7 +126,7 @@ def save_question(db: sqlite3.Connection, question: Question) -> None:
 def query_review(db: sqlite3.Connection, origin_id: int) -> sqlite3.Row | None:
     """按唯一来源读取审核字段与配图，缺失提示词时供服务层提取原题干。"""
     return db.execute(
-        """SELECT id, origin_id, review_status, record_text, difficulty_stars, svg, user_prompt,
+        """SELECT id, origin_id, review_status, record_text, svg_animation, difficulty_stars, svg, user_prompt,
                   CASE WHEN user_prompt IS NULL THEN context END AS prompt_context,
                   COALESCE(tags, '') AS tags,
                   COALESCE(question_text, '') AS question_text,

@@ -104,13 +104,17 @@ def delete_question(db: sqlite3.Connection, question_id: int) -> bool:
 
 
 def lesson_material(db: sqlite3.Connection, question_id: int) -> sqlite3.Row | None:
-    """仅取讲解及版本需要的列，空文本口径与详情查询保持一致。"""
+    """按主键读取四项原值和动画缓存，不加载识别原文、原图或记录。"""
     return db.execute(
-        """SELECT id, COALESCE(question_text, '') AS question_text,
-                  COALESCE(analysis, '') AS analysis, COALESCE(answer_text, '') AS answer_text, svg
+        """SELECT id, question_text, answer_text, analysis, svg, svg_animation
            FROM t_question WHERE id=?""",
         (question_id,),
     ).fetchone()
+
+
+def save_animation(db: sqlite3.Connection, question_id: int, svg_animation: str) -> None:
+    """在复核版本的同一写锁内只写入本题动画。"""
+    db.execute("UPDATE t_question SET svg_animation=? WHERE id=?", (svg_animation, question_id))
 
 
 def update_stem(db: sqlite3.Connection, question_id: int, text: str) -> None:

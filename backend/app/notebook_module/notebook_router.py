@@ -171,5 +171,5 @@ def record(edit: RecordEdit = Depends(read_record)):
 def animation(
     request: Request, key: QuestionKey = Depends(read_animation), version: str = Depends(read_version)
 ):
-    """显式生成当前版本的结构化讲解，不写库。"""
+    """复用或生成并保存当前版本的 SVG 动画讲解。"""
     return JSONResponse(notebook_service.animation(key.id, version, request.state.pictures))

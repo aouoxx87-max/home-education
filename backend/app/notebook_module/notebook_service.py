@@ -1,13 +1,14 @@
 import sqlite3
 from threading import Lock
 
+from app.llm_module.animation_svg import safe_animation
 from app.llm_module.figure import safe_svg
 from app.llm_module.llm_service import ModelError, PictureService
 from app.question_module.question_service import content_version
 from app.upload_module import upload_dao
 
 from . import notebook_dao
-from .animation import build_steps
+from .animation import generate_animation
 from .notebook_model import ListQuery, RecordEdit, ReviewChange, StemEdit
 
 
@@ -107,7 +108,7 @@ _generation_lock = Lock()
 
 
 def animation(question_id: int, version: str, pictures: PictureService) -> dict:
-    """按题去重，在两个短读快照之间生成讲解，返回前再次核对素材。"""
+    """优先复用同题缓存，事务外生成，复核版本并提交后再返回。"""
     with _generation_lock:
         if question_id in _generating:
             raise ModelError(409, "本题正在生成讲解，请勿重复提交")
@@ -115,12 +116,17 @@ def animation(question_id: int, version: str, pictures: PictureService) -> dict:
     try:
         with upload_dao.database() as db:
             material = current_material(db, question_id, version)
-        if not material["analysis"].strip():
-            raise ModelError(422, "请先在题目审核页补充解析")
-        steps = build_steps(material, pictures)
-        with upload_dao.database() as db:
-            current_material(db, question_id, version)
-        return {"id": question_id, "content_version": version, "steps": steps}
+        svg = safe_animation(material["svg_animation"])
+        if svg is None:
+            generated = generate_animation(material, pictures)
+            with upload_dao.database() as db:
+                db.execute("BEGIN IMMEDIATE")
+                current = current_material(db, question_id, version)
+                svg = safe_animation(current["svg_animation"])
+                if svg is None:
+                    svg = generated
+                    notebook_dao.save_animation(db, question_id, svg)
+        return {"id": question_id, "content_version": version, "svg_animation": svg}
     finally:
         with _generation_lock:
             _generating.remove(question_id)

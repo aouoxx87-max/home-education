@@ -1,8 +1,8 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { Clapperboard, Pause, Play, RotateCcw, Sparkles } from 'lucide-react'
-import { DetailError, generateSteps, type Detail, type Step } from '../../api/notebook'
-import { Markdown } from '../review/Markdown'
-import { Scene } from './Scene'
+import { DetailError, generateAnimation, type Detail } from '../../api/notebook'
+import { publishUpdate } from '../../api/notebookEvents'
+import { loadAnimation, type Movie } from './animation'
 
 type Props = {
   item: Detail
@@ -14,7 +14,7 @@ type Props = {
 
 /** 组件仅在当前题目版本存活，离页或版本变化时释放讲解和未完成请求。 */
 export function Lesson({ item, onPlay, refresh, blocked, loading }: Props) {
-  const [steps, setSteps] = useState<Step[]>()
+  const [generated, setGenerated] = useState<string>()
   const [error, fail] = useState('')
   const [pending, setPending] = useState(false)
   const active = useRef<AbortController | null>(null)
@@ -28,8 +28,10 @@ export function Lesson({ item, onPlay, refresh, blocked, loading }: Props) {
     setPending(true)
     fail('')
     try {
-      const result = await generateSteps(item, controller.signal)
-      if (!controller.signal.aborted) setSteps(result)
+      const result = await generateAnimation(item, controller.signal)
+      if (controller.signal.aborted) return
+      setGenerated(result)
+      publishUpdate({ type: 'content', id: item.id })
     } catch (reason) {
       if (controller.signal.aborted) return
       fail(reason instanceof DetailError ? reason.message : '未收到有效讲解，模型可能仍在处理，请稍后手动重试')
@@ -40,7 +42,8 @@ export function Lesson({ item, onPlay, refresh, blocked, loading }: Props) {
     }
   }
 
-  if (steps) return <Player steps={steps} item={item} onPlay={onPlay} blocked={blocked} loading={loading} />
+  const svg = item.svg_animation || generated
+  if (svg) return <Player svg={svg} onPlay={onPlay} blocked={blocked} loading={loading} />
   const available = !!item.analysis.trim()
   return <section className="box movie wide" aria-busy={pending}>
     <div className="between">
@@ -65,30 +68,20 @@ function Heading({ count }: { count?: number }) {
   </div>
 }
 
-/** 图形、条件、公式和步骤进度共用一条以毫秒计的时间轴。 */
-function Player({ steps, item, onPlay, blocked, loading }: Omit<Props, 'refresh'> & { steps: Step[] }) {
-  const timeline = useMemo(() => {
-    let total = 0
-    return steps.map(step => {
-      const start = total
-      const duration = Math.min(30000, 3400 + step.explanation.length * 130 + step.formula.length * 50)
-      total += duration
-      return { start, duration, end: total, step }
-    })
-  }, [steps])
-  const total = timeline[timeline.length - 1].end
+const shell = '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; ' +
+  'style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><style>body{margin:0}svg{display:block}</style><body></body>'
+
+/** 时间、字幕和图元均由同一个 SVG 时钟驱动。加载首帧不改变复习状态。 */
+function Player({ svg, onPlay, blocked, loading }: Omit<Props, 'refresh' | 'item'> & { svg: string }) {
+  const [movie, setMovie] = useState<Movie>()
+  const [failed, fail] = useState(false)
   const [elapsed, seek] = useState(0)
-  const position = useRef(0)
-  const [playing, play] = useState(!document.hidden && !blocked)
-  const [started, setStarted] = useState(false)
-  const waiting = !started && loading
+  const [playing, play] = useState(false)
+  const started = useRef(false)
   const begin = useEffectEvent(onPlay)
-  const index = timeline.findIndex(segment => elapsed < segment.end || segment.end === total)
-  const { step, duration, start } = timeline[index]
-  const progress = Math.min(1, (elapsed - start) / duration)
 
   useEffect(() => {
-    /** 页面进入后台后暂停，重新可见时等待版本同步与手动续播。 */
+    /** 切到后台即停播，返回后先同步内容版本。 */
     function hide() {
       if (document.hidden) play(false)
     }
@@ -98,61 +91,78 @@ function Player({ steps, item, onPlay, blocked, loading }: Omit<Props, 'refresh'
 
   useLayoutEffect(() => {
     if (blocked) play(false)
-    if (!playing || blocked || waiting) return
+    if (!playing || !movie || blocked) return
+    const { root, duration } = movie
+    const offset = root.getCurrentTime()
+    root.unpauseAnimations()
     let frame: number
-    let previous = performance.now()
-    /** 以实际帧时间推进，暂停时取消唯一的帧回调。 */
-    function advance(now: number) {
-      if (document.hidden) return
-      if (!started) {
-        setStarted(true)
+    /** 只读取浏览器的实际播放位置，首帧推进后才触发复习。 */
+    function advance() {
+      const time = root.getCurrentTime()
+      if (!started.current && time > offset) {
+        started.current = true
         begin()
       }
-      position.current = Math.min(total, position.current + Math.max(0, now - previous))
-      previous = now
-      seek(position.current)
-      if (position.current < total) frame = requestAnimationFrame(advance)
+      seek(Math.min(time, duration))
+      if (time < duration) frame = requestAnimationFrame(advance)
       else play(false)
     }
     frame = requestAnimationFrame(advance)
-    return () => cancelAnimationFrame(frame)
-  }, [playing, blocked, waiting, total, started])
+    return () => {
+      cancelAnimationFrame(frame)
+      root.pauseAnimations()
+    }
+  }, [playing, blocked, movie])
 
-  /** 重播从第一帧开始，结束后点击播放也从头开始。 */
-  function replay() {
-    position.current = 0
-    seek(0)
-    play(true)
+  /** 通过原生 SMIL 跳转，跳步暂停，重播复位。 */
+  function jump(time: number, resume = false) {
+    movie!.root.pauseAnimations()
+    movie!.root.setCurrentTime(time)
+    seek(time)
+    if (playing && resume) movie!.root.unpauseAnimations()
+    play(resume)
   }
 
+  const cues = movie?.cues ?? []
+  const index = Math.max(0, cues.filter(cue => cue.begin <= elapsed).length - 1)
+  const cue = cues[index]
+  const disabled = !movie || blocked || loading
   return <section className="box movie wide">
     <div className="between">
-      <Heading count={steps.length} />
+      <Heading count={cues.length} />
       <div className="row">
-        <button disabled={blocked || loading} onClick={replay}><RotateCcw size={16} />重播</button>
-        <button className="primary" disabled={blocked || loading} onClick={() => {
-          if (elapsed >= total) replay()
+        <button disabled={disabled} onClick={() => jump(0, true)}><RotateCcw size={16} />重播</button>
+        <button className="primary" disabled={blocked || (!playing && disabled)} onClick={() => {
+          if (elapsed >= movie!.duration) jump(0, true)
           else play(!playing)
-        }}>{playing ? <><Pause size={17} />暂停</> : <><Play size={17} />播放</>}</button>
+        }}>{playing ? <><Pause size={17} />暂停</> : <><Play size={17} />{elapsed && elapsed < movie!.duration ? '继续播放' : '播放'}</>}</button>
       </div>
     </div>
-    <div className="stage">
-      <Scene item={item} step={step} progress={progress} />
-      <div className="desc" aria-live="polite">
-        <span className="chapter">第 {index + 1} 步 / 共 {steps.length} 步</span>
-        <h3>{step.title}</h3>
-        <Markdown source={step.explanation} />
-        {step.formula && <div className="equation" style={{ backgroundSize: Math.min(100, progress * 160) + '% 100%' }}>
-          <Markdown source={step.formula.includes('$') ? step.formula : '$$' + step.formula + '$$'} />
+    {failed ? <p role="alert">动画加载失败，请使用支持 SVG 动画的浏览器重新打开详情。</p> :
+      <div className="stage">
+        <iframe title="解题动画" tabIndex={-1} sandbox="allow-same-origin" srcDoc={shell}
+          onLoad={event => {
+            try {
+              setMovie(loadAnimation(event.currentTarget, svg))
+            } catch {
+              fail(true)
+            }
+          }} />
+        {cue && <div className="desc" aria-live="polite">
+          <span className="chapter">第 {index + 1} 步 / 共 {cues.length} 步</span>
+          <p>{cue.text}</p>
         </div>}
-      </div>
-    </div>
+      </div>}
     <div className="tracks">
-      {timeline.map((segment, i) => <button key={i} aria-current={index === i ? 'step' : undefined}
-        onClick={() => { play(false); position.current = segment.start; seek(segment.start) }}>
-        <span style={{ width: (i === index ? progress * 100 : i < index ? 100 : 0) + '%' }} />
-        {String(i + 1).padStart(2, '0')}　{segment.step.title}
-      </button>)}
+      {cues.map(({ begin }, i) => {
+        const end = cues[i + 1]?.begin ?? movie!.duration
+        const progress = Math.max(0, Math.min(1, (elapsed - begin) / (end - begin)))
+        return <button key={begin} disabled={disabled} aria-current={index === i ? 'step' : undefined}
+          onClick={() => jump(begin)}>
+          <span style={{ width: progress * 100 + '%' }} />
+          第 {i + 1} 步　{begin} 秒
+        </button>
+      })}
     </div>
   </section>
 }
