@@ -121,6 +121,29 @@
   .review h1 { font-size: 21px; }
   .review-stars { margin-left: 0; }
 }
+.figure-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  > * { grid-area: 1 / 1; }
+  .review-muted { justify-self: start; }
+  &[aria-busy=true] .review-figure { opacity: .22; }
+}
+.figure-progress {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 12px 0;
+  padding: 10px 16px;
+  border-radius: 24px;
+  color: var(--blue);
+  font-size: 14px;
+  font-weight: 600;
+  background: #f4f6fff5;
+  box-shadow: 0 2px 8px #23388b12;
+}
+.figure-message { margin-top: 8px; overflow-wrap: anywhere; }
 .figure-updated { font-size: 13px; color: #087454; }
 .drawing-content {
   display: grid;

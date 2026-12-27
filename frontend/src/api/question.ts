@@ -79,11 +79,16 @@ function validVersion(value: unknown) {
   return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
 }
 
+/** 与服务端按 UTF-8 计量同一份 JSON，保留用户输入的所有空白和转义。 */
+export function drawingBody(origin: number, prompt: string) {
+  return JSON.stringify({ origin_id: origin, user_prompt: prompt })
+}
+
 /** 只提交来源和确认过的完整提示词，拒绝错题、错词或不完整的成功回执。 */
 export async function regenerateFigure(
   item: Question, version: string, prompt: string, signal: AbortSignal,
-): Promise<Figure> {
-  const body = JSON.stringify({ origin_id: item.origin_id, user_prompt: prompt })
+): Promise<Figure & { svg: string }> {
+  const body = drawingBody(item.origin_id, prompt)
   const receipt = await (await request('regenerate', signal, body, version)).json()
   if (
     receipt?.id !== item.id || receipt.origin_id !== item.origin_id ||
