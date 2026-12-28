@@ -8,7 +8,7 @@ from app.upload_module.upload_router import UploadRoute, card_id, query_id
 from app.upload_module.upload_service import UploadError, image_form, image_type
 
 from . import multi_service
-from .multi_model import Crop
+from .multi_model import Crop, Visibility
 
 router = APIRouter(prefix="/multi", route_class=UploadRoute)
 
@@ -46,3 +46,9 @@ async def confirm(request: Request, parent: int = Depends(query_id)):
         return await run_in_threadpool(
             multi_service.confirm, parent, item, file, request.state.pictures
         )
+
+
+@router.post("/visibility")
+def change_visibility(item: Visibility, parent: int = Depends(query_id)):
+    """只更改指定分题的可见性，沿用上传模块的本机同源校验。"""
+    return multi_service.change_visibility(parent, item)

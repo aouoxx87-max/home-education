@@ -28,7 +28,7 @@ def image(db: sqlite3.Connection, parent: int) -> bytes | None:
 def snapshot(db: sqlite3.Connection, parent: int) -> sqlite3.Row | None:
     """区分原图不存在与尚未分题，不加载图片。"""
     return db.execute(
-        """SELECT coalesce(s.phase,'idle') phase, coalesce(s.version,0) version, s.result
+        """SELECT coalesce(s.phase,'idle') phase, coalesce(s.version,0) version, s.result, s.width, s.height
            FROM t_original_question o LEFT JOIN t_multi_split s ON s.parent_id=o.question_id
            WHERE o.question_id=? AND o.type='multi'""", (parent,)
     ).fetchone()
@@ -66,12 +66,12 @@ def finish_split(db: sqlite3.Connection, parent: int, version: int,
     ).rowcount == 1
 
 
-def dimensions(db: sqlite3.Connection, parent: int, position: int) -> sqlite3.Row | None:
-    """限定已成功分题的真实序号，返回方向修正后的原图尺寸。"""
-    return db.execute(
-        """SELECT width,height FROM t_multi_split WHERE parent_id=? AND phase='ready'
-           AND json_array_length(result,'$.questions')>?""", (parent, position)
-    ).fetchone()
+def set_visibility(db: sqlite3.Connection, parent: int, position: int, state: dict) -> None:
+    """仅写当前题的移除记录，保留原分题数组和未编辑的模型结果。"""
+    db.execute(
+        "UPDATE t_multi_split SET result=json_set(result,?,json(?)) WHERE parent_id=?",
+        (f"$.questions[{position}].visibility", json.dumps(state), parent),
+    )
 
 
 def claim_crop(db: sqlite3.Connection, parent: int, item: Crop, data: bytes) -> int | None:

@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from io import BytesIO
 from typing import BinaryIO
 
@@ -10,7 +11,7 @@ from app.upload_module import upload_dao, upload_service
 from app.upload_module.upload_service import UploadError
 
 from . import multi_dao
-from .multi_model import Crop, Regions, Split
+from .multi_model import Crop, Regions, Split, Target, Visibility
 
 
 def original(parent: int) -> bytes:
@@ -38,6 +39,12 @@ def query(parent: int) -> dict:
             origin_id=child["origin_id"], attempt=child["attempt"],
             regions=json.loads(child["regions"]), status=child["status"],
         )
+    for item in result["questions"]:
+        state = item.pop("visibility", {})
+        item.update(removed=state.get("removed", False), revision=state.get("revision", 0),
+                    selected=state.get("selected", True))
+        if state.get("attempt") == item["attempt"]:
+            item["regions"] = state["regions"]
     return dict(result, phase=row["phase"], version=row["version"])
 
 
@@ -98,13 +105,40 @@ def confirm(parent: int, item: Crop, file: BinaryIO, pictures: PictureService) -
     size = oriented_size(data)
     with upload_dao.database() as db:
         db.execute("BEGIN IMMEDIATE")
-        original_size = multi_dao.dimensions(db, parent, item.position)
-        if not original_size:
-            raise UploadError(404, "分题结果不存在，请返回上传页")
-        if size != crop_size(item.regions, *original_size):
+        row, _ = target(db, parent, item, removed=False)
+        if size != crop_size(item.regions, row["width"], row["height"]):
             raise UploadError(422, "裁切图尺寸与题框不符，请重新调整")
         key = multi_dao.claim_crop(db, parent, item, data)
         if key is None:
             raise UploadError(409, "该题已提交，请刷新核对")
     status = upload_service.identify_claimed(key, data, pictures)
     return {"origin_id": key, "position": item.position, "status": status}
+
+
+def change_visibility(parent: int, item: Visibility) -> dict:
+    """在与裁图认领互斥的事务内移除或撤销，拒绝修改已发和已入库的题。"""
+    with upload_dao.database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        _, state = target(db, parent, item, removed=not item.removed)
+        child = next((c for c in multi_dao.crops(db, parent) if c["position"] == item.position), None)
+        if (child["attempt"] if child else 0) != item.attempt or (child and child["status"]):
+            raise UploadError(409, "题目正在识别或进度已变化，请刷新核对")
+        if item.removed:
+            state = item.model_dump(include={"attempt", "regions", "selected"})
+        state.update(removed=item.removed, revision=item.revision + 1)
+        multi_dao.set_visibility(db, parent, item.position, state)
+    return state
+
+
+def target(db: sqlite3.Connection, parent: int, item: Target, *, removed: bool) -> tuple[sqlite3.Row, dict]:
+    """在写锁内核对快照和原始位置，撤销后旧预览也不能再次认领。"""
+    row = multi_dao.snapshot(db, parent)
+    if not row or row["phase"] != "ready":
+        raise UploadError(404, "分题结果不存在，请返回上传页")
+    questions = json.loads(row["result"])["questions"]
+    if item.version != row["version"] or item.position >= len(questions):
+        raise UploadError(409, "分题结果已变化，请刷新核对")
+    state = questions[item.position].get("visibility", {})
+    if item.revision != state.get("revision", 0) or removed != state.get("removed", False):
+        raise UploadError(409, "该分题已删除或发生变化，请刷新核对")
+    return row, state

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
-import type { Cut, Region } from '../../api/multi'
+import type { Cut, Region, Target } from '../../api/multi'
 
 const whole: Region[] = [{ x: 0, y: 0, w: 1000, h: 1000 }]
 
@@ -41,9 +41,9 @@ export function Preview({ image, regions = whole, small = false }: {
 }
 
 /** 超出上传限制时改用 JPEG，并以最终文件本身供用户确认。 */
-export async function crop(image: ImageBitmap, position: number, attempt: number, regions: Region[]): Promise<Cut> {
+export async function crop(image: ImageBitmap, target: Target): Promise<Cut> {
   const canvas = document.createElement('canvas')
-  render(canvas, image, regions, Infinity)
+  render(canvas, image, target.regions, Infinity)
   const encode = (type: string) => new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('裁切失败，请缩小题框')), type, 0.94)
   })
@@ -52,7 +52,7 @@ export async function crop(image: ImageBitmap, position: number, attempt: number
   if (file.size > limit) file = await encode('image/jpeg')
   canvas.width = canvas.height = 0
   if (file.size > limit) throw new Error('裁切图超过 16 MiB，请缩小题框')
-  return { position, attempt, regions, file }
+  return { ...target, file }
 }
 
 /** 展示即将提交的 Blob，离开预览立即释放 URL。 */

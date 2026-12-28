@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { confirm, getImage, getPage, identify, type Cut, type Page } from '../../api/multi'
+import { confirm, getImage, getPage, identify, setVisibility, type Cut, type Item, type Page } from '../../api/multi'
 
-type Progress = { label: string; origin?: number; failed?: boolean }
+type Progress = { label: string; origin?: number; failed?: boolean; queued?: boolean }
 
 /** 模型请求只从按钮事件发出，后台或重新进入页面只查询进度。 */
 export function useMulti(parent: number) {
@@ -11,12 +11,17 @@ export function useMulti(parent: number) {
   const [warning, setWarning] = useState('')
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState<Record<number, Progress>>({})
+  const [changing, setChanging] = useState(false)
+  const [changeError, setChangeError] = useState('')
+  const mutation = useRef<AbortController | null>(null)
+  const dispatched = useRef(new Set<number>())
+  const queue = useRef(new Map<number, Cut>())
   const read = useRef<AbortController | null>(null)
   const write = useRef<AbortController | null>(null)
 
   /** 取消前一份快照，提交中不接纳旧状态。 */
   const refresh = useCallback(async () => {
-    if (write.current) return
+    if (write.current || mutation.current) return
     read.current?.abort()
     const ctrl = new AbortController()
     read.current = ctrl
@@ -50,6 +55,7 @@ export function useMulti(parent: number) {
       ctrl.abort()
       read.current?.abort()
       write.current?.abort()
+      mutation.current?.abort()
       source?.close()
     }
   }, [parent, refresh])
@@ -62,9 +68,44 @@ export function useMulti(parent: number) {
     return () => clearInterval(timer)
   }, [busy, page, refresh])
 
+  /** 未发送的题先退出本地队列。仅在服务端确认后更新该题，保留其他题的进度。 */
+  async function changeVisibility(position: number, row: Item, selected: boolean) {
+    if (!page || mutation.current || row.status || problem || dispatched.current.has(position)) return
+    const ctrl = new AbortController()
+    mutation.current = ctrl
+    read.current?.abort()
+    setChanging(true)
+    setChangeError('')
+    const dequeued = queue.current.delete(position)
+    if (dequeued) setProgress(old => {
+      const next = { ...old }
+      delete next[position]
+      return next
+    })
+    try {
+      const state = await setVisibility(parent, {
+        version: page.version, position, revision: row.revision, attempt: row.attempt,
+        removed: !row.removed, selected, regions: row.regions,
+      }, ctrl.signal)
+      if (ctrl.signal.aborted) return
+      setPage(old => old && ({
+        ...old, questions: old.questions.map((q, i) => i === position ? { ...q, ...state } : q),
+      }))
+    } catch (error) {
+      if (!ctrl.signal.aborted) setChangeError(message(error) +
+        (dequeued ? '。本题已退出待发队列，请核对后手动提交。' : ''))
+    } finally {
+      mutation.current = null
+      if (!ctrl.signal.aborted) {
+        setChanging(false)
+        if (!write.current) await refresh()
+      }
+    }
+  }
+
   /** 同步锁拦截双击，结束后始终用只读查询核对，回执丢失不重发。 */
   async function send(cuts?: Cut[]) {
-    if (!page || write.current || problem) return
+    if (!page || write.current || mutation.current || problem) return
     const ctrl = new AbortController()
     write.current = ctrl
     read.current?.abort()
@@ -79,6 +120,7 @@ export function useMulti(parent: number) {
       if (!ctrl.signal.aborted) {
         write.current = null
         await refresh()
+        dispatched.current.clear()
         setBusy(false)
       }
     }
@@ -86,11 +128,13 @@ export function useMulti(parent: number) {
 
   /** 最多两题并行，离页不再发送排队中的题，单题失败不重放整批。 */
   async function submit(cuts: Cut[], signal: AbortSignal) {
-    setProgress(Object.fromEntries(cuts.map(cut => [cut.position, { label: '排队中' }])))
-    const queue = cuts.slice()
+    setProgress(Object.fromEntries(cuts.map(cut => [cut.position, { label: '排队中', queued: true }])))
+    queue.current = new Map(cuts.map(cut => [cut.position, cut]))
     async function consume() {
-      while (!signal.aborted && queue.length) {
-        const cut = queue.shift()!
+      while (!signal.aborted && queue.current.size) {
+        const cut = queue.current.values().next().value!
+        queue.current.delete(cut.position)
+        dispatched.current.add(cut.position)
         const mark = (value: Progress) => setProgress(old => ({ ...old, [cut.position]: value }))
         mark({ label: '识别中…' })
         try {
@@ -104,7 +148,7 @@ export function useMulti(parent: number) {
     await Promise.all([consume(), consume()])
   }
 
-  return { image, page, problem, warning, progress, busy, refresh, send }
+  return { image, page, problem, warning, progress, busy, refresh, send, changeVisibility, changing, changeError }
 }
 
 /** 网络异常只引导核对，不推定后端未收到请求。 */

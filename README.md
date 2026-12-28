@@ -13,9 +13,15 @@
 在最近上传点击「多题识别」进入 `#multi?id=原图编号`。进入、刷新、返回或放大只读取原图与已有进度。**点击「开始分题」或「重新分题」会把整张原图发送到方舟一次，确认识别并保存时每道选中题的裁切图会单独发送一次，按需配图可能再发送一次，均可能计费。** 请先遮挡个人信息。删除或离开不能撤回已发请求。
 
 - 按阅读顺序展示题目。红框代表模型辨认的批改痕迹，不能代替人工判断。「只看错题」仅展示有标记的题，全选和批量提交只作用于当前可见、已定位且未提交的题目。点击题框或卡片可互相定位。
-- 用「调整题框」移动或拖动四角，缺框时在原图上拖出新框。可删除或补至四框。确认前的选择和调整仅保留在当前页面。按方向修正后的完整位图取像素，左上向下取整，右下向上取整，多框按顺序靠左纵向拼接，空白处填白，不截取框间内容。
+- 用「调整题框」移动或拖动四角，缺框时在原图上拖出新框。可删除或补至四框。通常只有当前页面保留未提交的选择和调整。移除分题时会额外保存该题的勾选和题框，以便撤销。按方向修正后的完整位图取像素，左上向下取整，右下向上取整，多框按顺序靠左纵向拼接，空白处填白，不截取框间内容。
 - 「确认分题」先在浏览器 Canvas 生成实际提交文件，默认 PNG，超过 16 MiB 时改用 JPEG，仍过大或超过 2400 万像素需调整。只有预览中的「确认识别并保存」才按题提交，最多两题并发。离开后不继续发排队项。回执不明先刷新，失败项单独点击「重试本题」再确认。已入库题可按独立原图编号进入审核。
 - 分题提示词直接引用 `multi_system_prompt.system_prompt`。用户消息为本卡原图和「请按系统规则找出图片中的每一道题及其位置，只输出 JSON。」。结果含 quality、按阅读顺序的 questions。保留 label、text、section、hasFigure、hasMistakeMark、isListening、unclear、partial 和 regions。每框 x、y、w、h 是 0 到 1000 的整数，宽高必须为正且不越界。无有效定位时整题待补框，不猜测位置。
+
+### 删除与撤销分题
+
+- 点击右侧题卡的圆圈 ×「删除该分题」，保存成功后隐藏这道题及左侧全部题框、预览和待提交项。只看错题时也按原始位置操作，其他题不改号。题数、已选、全选与筛选结果随之更新。筛选无匹配时可切回全部，全部移除时可从提示条撤销。
+- 移除记录随本次分题快照保存在本地。刷新或重新打开后仍隐藏，提示条可选择恢复哪一道题。撤销恢复原顺序、当时的勾选和手调题框。已退出队列的题不会自动重发。若移除失败，保留题目并提示核对，待发队列中的该题需重新确认。
+- 正在调整或准备裁图时先完成操作。识别中及已入库题不能移除，识别失败的题可移除。只修改分题结果，不删除上传图、裁图或错题本记录，也不调用模型。确认和移除在同一 SQLite 写锁下核对版本和进度。移除后再撤销也会使旧预览失效，旧页面应刷新再提交。
 
 ### 分题数据
 
@@ -23,7 +29,7 @@
 
 | 表 | 字段与约束 |
 | --- | --- |
-| `t_multi_split` | `parent_id INTEGER PRIMARY KEY` 对应 multi 原图编号，`version INTEGER` 按次递增，`phase TEXT` 为 processing、ready 或 failed，没有记录时查询返回 idle。成功后 `result TEXT` 保存经校验的 JSON，`width/height INTEGER` 为方向修正后的整图宽高。启动只把中断的分题标为 failed。 |
+| `t_multi_split` | `parent_id INTEGER PRIMARY KEY` 对应 multi 原图编号，`version INTEGER` 按次递增，`phase TEXT` 为 processing、ready 或 failed，没有记录时查询返回 idle。成功后 `result TEXT` 保存经校验的 JSON。每项可带 `visibility`，含 removed、revision、selected、regions 与 attempt，历史默认未移除、修订 0。移除和撤销均只递增该题修订，数组位置不变。`width/height INTEGER` 为方向修正后的整图宽高。启动只把中断的分题标为 failed。 |
 | `t_multi_crop` | `parent_id INTEGER` 与从 0 开始的 `position INTEGER` 组成主键，题号文字可以重复。`origin_id INTEGER UNIQUE` 指向独立 single 裁图，`regions TEXT` 保存已提交的有序框 JSON，`attempt INTEGER` 记录认领次数。 |
 
 裁图写入 `t_original_question` 并在同一事务置 1，按来源关联 `t_question.origin_id`。最近六张和上传页的按编号操作排除内部裁图。子题状态仍用 0、1、2 区分未入库、进行中和已入库。重试仅允许当前次数且状态为 0 的子题，沿用其裁图编号。单题入库和 1→2 仍同事务提交。删除整图同事务移除分题结果和未入库的裁图，迟到响应无法复活它们。已入库题目的裁图和来源关系独立保留。
@@ -117,10 +123,11 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 | GET `/upload/query?status_only=1` | 仅指定此参数 | 200 JSON 数组，每项只有 `question_id`、数字 `status` 和 `type`，不含图片 |
 | POST `/upload/identify?id=123` | 单个真实题卡编号，无请求体 | JSON 包含 `question_id` 和 `status`。识别中返回 202、状态 1，完成返回 200、状态 2。多题截图返回 409，状态不变 |
 | DELETE `/upload/delete?id=123` | 单个真实题卡编号，无请求体 | 204 空响应，可删除识别中的题卡 |
-| GET `/multi/query?id=123` | 唯一多题原图编号，空请求体 | 200 JSON，phase、version、quality、questions。每项增加 origin_id、attempt 和 status。无原图或非 multi 返回 404 |
+| GET `/multi/query?id=123` | 唯一多题原图编号，空请求体 | 200 JSON，phase、version、quality、questions。每项增加 origin_id、attempt、status、removed、revision 和 selected。按原始位置返回全部项，已移除项只用于撤销。无原图或非 multi 返回 404 |
 | GET `/multi/image?id=123` | 同上 | 200 原图 JPEG 或 PNG 字节 |
 | POST `/multi/identify?id=123` | 同上，另传 `If-Match: "0"`（取刚读到的 version） | 200 最新分题快照。正在处理、已有结果或旧版本返回 409。无题返回 422，模型结构异常返回 502 |
-| POST `/multi/confirm?id=123` | multipart/form-data，image 为预览裁图，item 为含 position、attempt、regions 的 JSON 文本 | 200 JSON，position、origin_id、status=2。无对应题目返回 404，过期或重复提交返回 409，题框或尺寸无效返回 422 |
+| POST `/multi/visibility?id=123` | JSON，version 快照版本、position 原始位置、revision 题目修订、attempt 提交次数、removed 目标移除状态、selected 勾选和 regions 题框。撤销沿用移除时保存的勾选与题框 | 200 该题最新移除记录。快照缺失 404，过期、重复、识别中或已入库 409，参数不合法 422 |
+| POST `/multi/confirm?id=123` | multipart/form-data，image 为预览裁图，item 为含 version、position、revision、attempt、regions 的 JSON 文本 | 200 JSON，position、origin_id、status=2。无对应题目返回 404，过期或重复提交返回 409，题框或尺寸无效返回 422 |
 | GET `/notebook/overview` | 无参数，无请求体 | `counts`、`subjects`（每组含 subject 和四个计数）、`recent`（最多三张题卡） |
 | GET `/notebook/list` | 可选 `subject`、`keyword`、`tag`、`difficulty`、`review_status`、`sort`、`page`、`page_size` | `scope_total` 学科范围题数、`tags` 可选知识点、`counts` 页签计数、`total` 匹配总量、`items` 当前页 |
 | DELETE `/notebook/delete?id=123` | 唯一题目主键 `t_question.id`，无请求体 | 204 空响应，同事务复位仍存在的对应原图状态 |

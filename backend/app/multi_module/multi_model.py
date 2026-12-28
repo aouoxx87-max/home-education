@@ -49,8 +49,19 @@ class Split(BaseModel):
     questions: list[Item]
 
 
-class Crop(BaseModel):
+class Target(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
+    version: int = Field(ge=1, le=2**63 - 1)
+    revision: int = Field(ge=0, le=2**31 - 1)
     position: int = Field(ge=0, le=2**31 - 1)
     attempt: int = Field(ge=0, le=2**31 - 1)
+
+
+class Crop(Target):
     regions: Regions = Field(min_length=1)
+
+
+class Visibility(Target):
+    removed: bool
+    selected: bool
+    regions: Regions

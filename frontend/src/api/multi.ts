@@ -11,6 +11,9 @@ export type Item = {
   unclear: boolean
   partial: boolean
   regions: Region[]
+  revision: number
+  removed: boolean
+  selected: boolean
   origin_id: number | null
   attempt: number
   status: 0 | 1 | 2
@@ -21,7 +24,8 @@ export type Page = {
   quality: 'clear' | 'blurry' | 'partial' | null
   questions: Item[]
 }
-export type Cut = { position: number; attempt: number; regions: Region[]; file: Blob }
+export type Target = { version: number; position: number; attempt: number; revision: number; regions: Region[] }
+export type Cut = Target & { file: Blob }
 
 /** 仅显式写入使用 POST。回执异常由页面通过只读接口核对。 */
 async function request(id: number, action: string, signal: AbortSignal, init: RequestInit = {}) {
@@ -70,4 +74,17 @@ export async function confirm(id: number, cut: Cut, signal: AbortSignal) {
   if (receipt?.position !== item.position || receipt.status !== 2 || !Number.isSafeInteger(receipt.origin_id))
     throw new Error('提交结果不明，请刷新核对')
   return receipt.origin_id as number
+}
+
+
+/** 仅保存当前分题的可见性，撤销使用服务端记录的勾选和题框。 */
+export async function setVisibility(id: number, item: Target & { removed: boolean; selected: boolean }, signal: AbortSignal) {
+  const response = await request(id, 'visibility', AbortSignal.any([signal, AbortSignal.timeout(20_000)]), {
+    method: 'POST', headers: { ...options.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify(item),
+  })
+  const state = await response.json()
+  if (state?.removed !== item.removed || state.revision !== item.revision + 1 || !Array.isArray(state.regions))
+    throw new Error('修改结果不明，请刷新核对')
+  return state as Pick<Item, 'removed' | 'revision' | 'regions' | 'selected'>
 }

@@ -115,7 +115,7 @@ export function Sheet({ parent, image, rows, current, selected, editing, locked,
         onPointerDown={start} onPointerMove={update} onLostPointerCapture={release}
         onPointerUp={release} onPointerCancel={release}>
         <Preview image={image} />
-        {rows.map((row, i) => row.regions.map((r, j) =>
+        {rows.map((row, i) => !row.removed && row.regions.map((r, j) =>
           <button key={i + '-' + j} data-index={j}
             aria-label={`定位第 ${i + 1} 题第 ${j + 1} 个区域`}
             onClick={() => { if (!editing) focus(i) }}
@@ -139,7 +139,7 @@ export function Sheet({ parent, image, rows, current, selected, editing, locked,
         </div>
       </> : <>
         <span className="inline"><Info size={16} />点击题框，定位右侧题目</span>
-        {rows[current] && <button className="link" disabled={locked} onClick={edit}><Crop size={16} />{regions.length ? '调整题框' : '手动补框'}</button>}
+        {rows[current] && !rows[current].removed && <button className="link" disabled={locked} onClick={edit}><Crop size={16} />{regions.length ? '调整题框' : '手动补框'}</button>}
       </>}
     </div>
   </section>

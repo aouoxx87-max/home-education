@@ -56,6 +56,15 @@
   .mistake.active, .mistake.current { box-shadow: 0 0 0 3px #ffabb2a8; }
   .mistake.active { background: #ff505016; }
   .rtop { padding: 12px 15px 0; line-height: 24px; flex-wrap: nowrap; }
+  .card-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+  .remove-item { width: 30px; height: 30px; border-radius: 50%; color: #909bad; }
+  .remove-item circle { transition: fill .14s, stroke .14s; }
+  .remove-item:enabled:is(:hover,:focus-visible) circle { fill: #e63946; stroke: #e63946; }
+  .remove-item:enabled:is(:hover,:focus-visible) path { stroke: white; }
+  .undo { position: sticky; top: 8px; z-index: 4; padding: 10px 16px; margin-bottom: 12px;
+    color: #34476e; background: #edf1ff; border: 1px solid #d5dfff; border-radius: 12px; }
+  .undo select { color: inherit; background: white; font: inherit; border: 1px solid #ccd5f0; border-radius: 6px; }
+  .undo + .workspace .pane { top: 72px; }
   .rtop strong { font-size: 16px; }
   input { width: 19px; height: 19px; accent-color: var(--blue); margin: 0; cursor: pointer; }
   .info { color: #6b7891; font-size: 13px; overflow-wrap: anywhere; }
