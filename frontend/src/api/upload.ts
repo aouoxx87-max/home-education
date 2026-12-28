@@ -1,6 +1,7 @@
 import { options } from './request'
 
-export type CardStatus = { question_id: number; status: 0 | 1 | 2 }
+export type UploadType = 'single' | 'multi'
+export type CardStatus = { question_id: number; type: UploadType; status: 0 | 1 | 2 }
 export type Original = CardStatus & { create_time: string; file: File }
 const originals = '/upload'
 
@@ -25,9 +26,10 @@ function validRecord(id: unknown, time: unknown) {
 }
 
 /** 保存单图，回执不明时要求手动核对。 */
-export async function saveOriginal(file: File, signal: AbortSignal) {
+export async function saveOriginal(file: File, type: UploadType, signal: AbortSignal) {
   const body = new FormData()
   body.append('image', file)
+  body.append('type', type)
   let response: Response
   try {
     response = await fetch(originals, {
@@ -67,7 +69,7 @@ export async function queryOriginals(signal: AbortSignal): Promise<Original[]> {
   if (typeof manifest !== 'string') throw new Error('缺少截图清单')
   const items: (CardStatus & { image: string; create_time: string })[] = parseStatuses(JSON.parse(manifest))
   if ([...form.keys()].length !== items.length + 1) throw new Error('截图清单无效')
-  return items.map(({ question_id, status, create_time, image }) => {
+  return items.map(({ question_id, status, type, create_time, image }) => {
     const file = form.get(image)
     if (
       !validRecord(question_id, create_time) ||
@@ -78,19 +80,20 @@ export async function queryOriginals(signal: AbortSignal): Promise<Original[]> {
     ) {
       throw new Error('截图记录不完整')
     }
-    return { question_id, status, create_time, file }
+    return { question_id, status, type, create_time, file }
   })
 }
 
-/** 两种响应共用编号范围、去重和状态校验。 */
+/** 两种响应共用编号范围、去重、类型和状态校验。 */
 function parseStatuses(items: unknown) {
   if (!Array.isArray(items) || items.length > 6) throw new Error('题卡清单无效')
   const ids = new Set<number>()
-  for (const { question_id, status } of items) {
+  for (const { question_id, status, type } of items) {
     if (
       !Number.isSafeInteger(question_id) ||
       question_id < 1 ||
       ids.has(question_id) ||
+      (type !== 'single' && type !== 'multi') ||
       ![0, 1, 2].includes(status)
     )
       throw new Error('题卡状态无效')

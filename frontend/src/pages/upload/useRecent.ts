@@ -116,7 +116,7 @@ export function useRecent() {
         if (failed.length)
           setProblem(failed.map((item) => '#' + item.question_id).join('、') + ' 识别未完成，请重试。')
         accept(
-          recent.map((row, i) => ({ ...row, status: items[i].status })),
+          recent.map((row, i) => ({ ...row, status: items[i].status, type: items[i].type })),
           active,
         )
       } catch {

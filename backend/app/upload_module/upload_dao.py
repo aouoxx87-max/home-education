@@ -3,10 +3,11 @@ import os
 import sqlite3
 from contextlib import closing, contextmanager
 from pathlib import Path
+from typing import Literal
 
 from app.question_module import question_service
 
-from .upload_model import OriginalQuestion
+from .upload_model import OriginalQuestion, UploadType
 
 
 def root() -> Path:
@@ -45,7 +46,7 @@ def initialize() -> None:
         db.execute("""CREATE TABLE IF NOT EXISTS t_original_question(
             question_id INTEGER PRIMARY KEY AUTOINCREMENT, image BLOB NOT NULL,
             create_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            status BIGINT DEFAULT 0)""")
+            status BIGINT DEFAULT 0, type TEXT NOT NULL DEFAULT 'single')""")
         ensure_columns(db)
         db.execute("""CREATE INDEX IF NOT EXISTS original_recent
             ON t_original_question(create_time DESC, question_id DESC)""")
@@ -55,7 +56,7 @@ def initialize() -> None:
 
 
 def ensure_columns(db: sqlite3.Connection) -> None:
-    """仅为匹配旧结构的三列表补充状态列，拒绝其他不兼容结构。"""
+    """仅为已知旧表追加缺失的状态和类型列，历史原图默认为错题截图。"""
     columns = [
         tuple(row[1:]) for row in db.execute("PRAGMA table_xinfo(t_original_question)")
     ]
@@ -64,9 +65,12 @@ def ensure_columns(db: sqlite3.Connection) -> None:
         ("image", "BLOB", 1, None, 0, 0),
         ("create_time", "TEXT", 1, "CURRENT_TIMESTAMP", 0, 0),
     ]
+    with_status = [*legacy, ("status", "BIGINT", 0, "0", 0, 0)]
     if columns == legacy:
         db.execute("ALTER TABLE t_original_question ADD COLUMN status BIGINT DEFAULT 0")
-    elif columns != [*legacy, ("status", "BIGINT", 0, "0", 0, 0)]:
+    if columns in (legacy, with_status):
+        db.execute("ALTER TABLE t_original_question ADD COLUMN type TEXT NOT NULL DEFAULT 'single'")
+    elif columns != [*with_status, ("type", "TEXT", 1, "'single'", 0, 0)]:
         raise RuntimeError("原图表结构不兼容，请检查已有数据库")
 
 
@@ -81,17 +85,17 @@ def check_index(db: sqlite3.Connection) -> None:
         raise RuntimeError("原图索引不兼容，请检查已有数据库")
 
 
-def save_original(data: bytes) -> OriginalQuestion:
-    """保存原图并读取数据库生成的时间和默认状态。"""
+def save_original(data: bytes, kind: UploadType) -> OriginalQuestion:
+    """保存一张完整原图和分类，读取数据库生成的时间和默认状态。"""
     with database() as db:
         key = db.execute(
-            "INSERT INTO t_original_question(image) VALUES (?)", (data,)
+            "INSERT INTO t_original_question(image,type) VALUES (?,?)", (data, kind)
         ).lastrowid
         row = db.execute(
             "SELECT create_time,status FROM t_original_question WHERE question_id=?",
             (key,),
         ).fetchone()
-    return OriginalQuestion(question_id=key, image=data, **row)
+    return OriginalQuestion(question_id=key, image=data, type=kind, **row)
 
 
 RECENT = "FROM t_original_question ORDER BY create_time DESC,question_id DESC LIMIT 6"
@@ -100,30 +104,33 @@ RECENT = "FROM t_original_question ORDER BY create_time DESC,question_id DESC LI
 def query_recent() -> list[OriginalQuestion]:
     """按时间和主键倒序读取最近六张原图及其元数据。"""
     with database() as db:
-        rows = db.execute("SELECT question_id,create_time,image,status " + RECENT)
+        rows = db.execute("SELECT question_id,create_time,image,status,type " + RECENT)
         return [OriginalQuestion(**row) for row in rows]
 
 
-def query_statuses() -> list[tuple[int, int]]:
-    """按相同顺序只读取编号和状态，不提取图片。"""
+def query_statuses() -> list[tuple[int, int | None, UploadType]]:
+    """按相同顺序只读取编号、状态和类型，不提取图片。"""
     with database() as db:
-        rows = db.execute("SELECT question_id,status " + RECENT)
-        return [(key, status) for key, status in rows]
+        rows = db.execute("SELECT question_id,status,type " + RECENT)
+        return [(key, status, kind) for key, status, kind in rows]
 
 
-def claim(question_id: int) -> bytes | int | None:
-    """原子认领并返回原图，未认领时返回已有状态或缺失。"""
+def claim(question_id: int) -> bytes | int | Literal["multi"] | None:
+    """只认领错题截图，未认领时区分多题、已有状态和缺失。"""
     with database() as db:
         row = db.execute(
             """UPDATE t_original_question SET status=1
-               WHERE question_id=? AND (status=0 OR status IS NULL) RETURNING image""",
+               WHERE question_id=? AND type='single'
+                 AND (status=0 OR status IS NULL) RETURNING image""",
             (question_id,),
         ).fetchone()
         if row:
             return row["image"]
         current = db.execute(
-            "SELECT status FROM t_original_question WHERE question_id=?", (question_id,)
+            "SELECT status,type FROM t_original_question WHERE question_id=?", (question_id,)
         ).fetchone()
+        if current and current["type"] != "single":
+            return "multi"
         return current["status"] if current else None
 
 

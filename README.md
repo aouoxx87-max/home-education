@@ -2,9 +2,9 @@
 
 首页直接进入「上传错题」，无需账号。可选取或拖入单张 JPG / PNG，也可在页面粘贴图片。截屏时，Mac 按 Control+Shift+Command+4，Windows 按 Win+Shift+S，回到页面按 ⌘V 或 Ctrl+V 粘贴。只有点击「上传并保存」才会发送文件。
 
-**所有能打开本页的人都可以查看最近六张原图、发起识别、删除题卡，也可以按来源编号查看、编辑历史题目并对照仍保留的原图。** 本机不同使用者共享同一个库。原图及其元数据会完整保留，请先遮挡姓名、学校等个人信息。六张是展示上限，更早的记录仍然保留，删除后从历史记录补位。保存结果不明时先刷新并核对，避免重复上传。
+**所有能打开本页的人都可以查看最近六张原图、发起单题识别、删除题卡，也可以按来源编号查看、编辑历史题目并对照仍保留的原图。** 本机不同使用者共享同一个库。原图及其元数据会完整保留，请先遮挡姓名、学校等个人信息。六张是展示上限，更早的记录仍然保留，删除后从历史记录补位。保存结果不明时先刷新并核对，避免重复上传。
 
-「错题截图」支持预览、替换、移除和确认保存。「试卷截图」暂未开放。点题卡图片可放大和切换，左上角圆圈 × 会直接删除该编号原图。**点击「题目识别」或在审核页点击「确认生成」会把对应原图发送到方舟，可能产生费用。详情页点击「生成动画讲解」会发送已保存的题干、解析、答案和静态 SVG，也可能产生费用。** 删除不能撤回已发送的请求。按卡识别成功后会在本机保存完整识别原文。需要配图的题目可能再发送一次同一张原图和题干，产生额外模型费用。删除原图不会删除已保存的题目。
+默认选择「错题截图」，一张图里有多道题时可切换到「多题截图」。两种类型都支持预览、替换、移除和确认保存。保存以点击时的图片和类型为准，期间切换类型不会改变本次提交，回执也不会清除新选的图。每张图完整保存为一条记录，成功后刷新最近六张。题卡显示截图类型，只有错题截图提供识别和审核入口。多题截图不裁切、不分题、不调用模型，也不接入 `multi_system_prompt`。点题卡图片可放大和切换，左上角圆圈 × 会直接删除该编号原图。**点击「题目识别」或在审核页点击「确认生成」会把对应原图发送到方舟，可能产生费用。详情页点击「生成动画讲解」会发送已保存的题干、解析、答案和静态 SVG，也可能产生费用。** 删除不能撤回已发送的请求。按卡识别成功后会在本机保存完整识别原文。需要配图的题目可能再发送一次同一张原图和题干，产生额外模型费用。删除原图不会删除已保存的题目。
 
 「练习与考试」「家长总结」暂未开放。四个入口分别使用 `#upload`、`#mistakes`、`#practice`、`#summary`。旧书签 `#math/upload`、历史详情和未知地址均回到上传页。旧的学科、试卷、登录和学习接口已移除。
 
@@ -58,7 +58,7 @@
 ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 ```
 
-私有目录的 `vision.sqlite3` 由原图和题目共用。`t_original_question` 使用索引 `original_recent`，表中保存自增主键 `question_id INTEGER`、原始 `image BLOB`、默认 UTC `create_time TEXT` 和状态 `status BIGINT DEFAULT 0`。启动时仅为兼容的旧三列表追加状态列，保留原图。服务在整个生命周期使用 POSIX 目录锁独占原图目录，在接收请求前只把遗留的识别中状态 1 复位到 0，保留已完成状态 2，不自动重发，不修改旧卷或迁移旧私图库。发现旧 `papers.sqlite3`、不可读库或不兼容的原图结构时请检查目录与备份，勿重置数据库。直接运行后端未配置目录时默认使用 `~/.xingya/ark-vision`。私有目录应放在站点、开发目录和静态资源之外。
+私有目录的 `vision.sqlite3` 由原图和题目共用。`t_original_question` 使用索引 `original_recent`，表中保存自增主键 `question_id INTEGER`、原始 `image BLOB`、默认 UTC `create_time TEXT`、状态 `status BIGINT DEFAULT 0` 和分类 `type TEXT NOT NULL DEFAULT 'single'`。启动时为兼容的旧三列表追加状态和类型列，已有状态的四列表只追加类型列。历史原图按 `single` 读取，不重建表、不重写图片。服务在整个生命周期使用 POSIX 目录锁独占原图目录，在接收请求前只把遗留的识别中状态 1 复位到 0，保留已完成状态 2，不自动重发，不修改旧卷或迁移旧私图库。发现旧 `papers.sqlite3`、不可读库或不兼容的原图结构时请检查目录与备份，勿重置数据库。直接运行后端未配置目录时默认使用 `~/.xingya/ark-vision`。私有目录应放在站点、开发目录和静态资源之外。
 
 ### 题目存储
 
@@ -91,10 +91,10 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 
 | 请求 | 输入 | 成功响应 |
 | --- | --- | --- |
-| POST `/upload` | multipart/form-data，唯一文件字段 `image`，单帧 JPEG 或 PNG，最多 16 MiB、2400 万像素，含表单开销总限 16 MiB + 64 KiB | 201 JSON，正整数 `question_id` 和 UTC 秒级 `create_time`（以 Z 结尾） |
-| GET `/upload/query` | 无业务参数 | 200 multipart/form-data，文本 `items` 是 JSON 数组，每项含上述两字段、数字 `status` 和 `image`，对应名为 `image_<编号>` 的文件分段。空库为 `[]` |
-| GET `/upload/query?status_only=1` | 仅指定此参数 | 200 JSON 数组，每项只有 `question_id` 和数字 `status`，不含图片 |
-| POST `/upload/identify?id=123` | 单个真实题卡编号，无请求体 | JSON 包含 `question_id` 和 `status`。识别中返回 202、状态 1，完成返回 200、状态 2 |
+| POST `/upload` | multipart/form-data，唯一文件字段 `image`，文本字段 `type` 为 `single`（错题截图）或 `multi`（多题截图）。仅旧客户端省略时默认 `single`。单帧 JPEG 或 PNG，最多 16 MiB、2400 万像素，含表单开销总限 16 MiB + 64 KiB | 201 JSON，正整数 `question_id` 和 UTC 秒级 `create_time`（以 Z 结尾） |
+| GET `/upload/query` | 无业务参数 | 200 multipart/form-data，文本 `items` 是 JSON 数组，每项含上述两字段、数字 `status`、`type` 和 `image`，对应名为 `image_<编号>` 的文件分段。空库为 `[]` |
+| GET `/upload/query?status_only=1` | 仅指定此参数 | 200 JSON 数组，每项只有 `question_id`、数字 `status` 和 `type`，不含图片 |
+| POST `/upload/identify?id=123` | 单个真实题卡编号，无请求体 | JSON 包含 `question_id` 和 `status`。识别中返回 202、状态 1，完成返回 200、状态 2。多题截图返回 409，状态不变 |
 | DELETE `/upload/delete?id=123` | 单个真实题卡编号，无请求体 | 204 空响应，可删除识别中的题卡 |
 | GET `/notebook/overview` | 无参数，无请求体 | `counts`、`subjects`（每组含 subject 和四个计数）、`recent`（最多三张题卡） |
 | GET `/notebook/list` | 可选 `subject`、`keyword`、`tag`、`difficulty`、`review_status`、`sort`、`page`、`page_size` | `scope_total` 学科范围题数、`tags` 可选知识点、`counts` 页签计数、`total` 匹配总量、`items` 当前页 |
@@ -186,9 +186,11 @@ curl --noproxy '*' --get --data-urlencode 'data=已知 A + B = 8，画出线段�
 
 ### 上传与回看
 
-上传查询按 `create_time DESC, question_id DESC LIMIT 6` 读取。成功和错误均使用 `Cache-Control: private, no-store`。错误返回 `detail`，来源拒绝 403，过大 413，格式不支持 415，内容或表单无效 422，存储故障 500。无旧路径别名或重定向。OpenAPI 可在进程内通过 `app.openapi()` 检查，未开放在线文档。
+选图、拖放和粘贴只更新待传图。确认时同一份表单发送原图和类型。类型值区分大小写，不接受空值、重复字段或额外字段，表单不合法返回 422。上传查询按 `create_time DESC, question_id DESC LIMIT 6` 读取。成功和错误均使用 `Cache-Control: private, no-store`。错误返回 `detail`，来源拒绝 403，过大 413，格式不支持 415，内容或表单无效 422，存储故障 500。无旧路径别名或重定向。OpenAPI 可在进程内通过 `app.openapi()` 检查，未开放在线文档。
 
 按卡操作仅接受单个十进制正整数 `id`（无前导零，最大 9223372036854775807），多余参数或非空请求体返回 400，记录不存在或重复删除返回 404。查询时间使用 UTC，页面按浏览器本地时区展示。
+
+多题截图保持初始状态 0，题卡显示「已保存原图」。单题识别在原子更新中限定 `type='single'`，多题编号无法认领，也不会触发模型。错题截图的状态规则如下。
 
 - 0 对应「题目识别」，历史 NULL 视为 0。短事务用 UPDATE RETURNING 将目标状态改为 1 并取原图。已在识别或已完成时直接返回现状。
 - 1 对应「识别中」。提交后按文件字节确定 JPEG 或 PNG，复用共享客户端与原试题提示词，事务外识别一次，再按需绘图至多一次。不同编号可并行，上传识别不会读取固定桌面文件。

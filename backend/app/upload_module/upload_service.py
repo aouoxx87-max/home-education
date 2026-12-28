@@ -19,7 +19,7 @@ from app.question_module import question_dao, question_service
 from app.question_module.question_model import Question
 
 from . import upload_dao
-from .upload_model import OriginalQuestion
+from .upload_model import OriginalQuestion, UploadType
 
 logger = logging.getLogger(__name__)
 LIMIT = 16 * 1024 * 1024
@@ -85,15 +85,15 @@ def metadata(row: OriginalQuestion) -> dict[str, int | str]:
     }
 
 
-def store(file: BinaryIO) -> dict[str, int | str]:
-    """校验并保存一张原图。"""
-    return metadata(upload_dao.save_original(read_image(file)))
+def store(file: BinaryIO, kind: UploadType) -> dict[str, int | str]:
+    """校验并按所选类型保存一张原图。"""
+    return metadata(upload_dao.save_original(read_image(file), kind))
 
 
 async def save_upload(
     headers: Headers, stream: AsyncIterable[bytes]
 ) -> dict[str, int | str]:
-    """流式解析单文件表单，确保释放临时文件。"""
+    """流式解析单文件和可选类型，旧客户端未传类型时按错题截图处理。"""
     if (
         headers.get("content-type", "").partition(";")[0].strip().lower()
         != "multipart/form-data"
@@ -114,15 +114,18 @@ async def save_upload(
     form = None
     try:
         form = await MultiPartParser(
-            headers, limited_stream(), max_files=1, max_fields=0
+            headers, limited_stream(), max_files=1, max_fields=1
         ).parse()
     except MultiPartException:
-        raise UploadError(422, "仅可提交一个 image 文件字段") from None
+        raise UploadError(422, "请提交一个 image 文件和至多一个 type 字段") from None
     else:
         file = form.get("image")
-        if not isinstance(file, UploadFile):
+        if not isinstance(file, UploadFile) or len(form.multi_items()) != (2 if "type" in form else 1):
             raise UploadError(422, "仅可提交一个 image 文件字段")
-        return await run_in_threadpool(store, file.file)
+        kind = form.get("type", "single")
+        if kind not in ("single", "multi"):
+            raise UploadError(422, "type 只允许 single 或 multi")
+        return await run_in_threadpool(store, file.file, kind)
     finally:
         if form is not None:
             await form.close()
@@ -140,7 +143,7 @@ def encode_recent(rows: list[OriginalQuestion]) -> tuple[str, Iterator[bytes]]:
     parts = []
     for row in rows:
         name = f"image_{row.question_id}"
-        items.append({**metadata(row), "image": name, "status": row.status or 0})
+        items.append({**metadata(row), "image": name, "status": row.status or 0, "type": row.type})
         ext, mime = image_type(row.image)
         parts.extend(
             (
@@ -172,19 +175,21 @@ def image_type(data: bytes) -> tuple[str, str]:
     raise UploadError(500, "存储的图片无法读取")
 
 
-def query_statuses() -> list[dict[str, int]]:
-    """构造不含原图的轻量列表。"""
+def query_statuses() -> list[dict[str, int | str]]:
+    """构造包含分类、不含原图的轻量列表。"""
     return [
-        {"question_id": key, "status": status or 0}
-        for key, status in upload_dao.query_statuses()
+        {"question_id": key, "status": status or 0, "type": kind}
+        for key, status, kind in upload_dao.query_statuses()
     ]
 
 
 def identify_original(question_id: int, pictures: PictureService) -> int:
-    """事务外识别并按需配图，在同一短事务内完成原图状态更新和题目写入。"""
+    """仅对已认领的错题截图执行识别和可选配图，同一事务完成状态更新和题目写入。"""
     claimed = upload_dao.claim(question_id)
     if claimed is None:
         raise UploadError(404, "题卡不存在")
+    if claimed == "multi":
+        raise UploadError(409, "多题截图仅保存原图，不支持单题识别")
     if isinstance(claimed, int):
         return claimed
 

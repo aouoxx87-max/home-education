@@ -37,13 +37,13 @@ router = APIRouter(route_class=UploadRoute)
 
 @router.post("/upload", status_code=201)
 async def save_upload(request: Request):
-    """保存经校验的单张原图。"""
+    """按截图类型保存经校验的单张原图。"""
     return await upload_service.save_upload(request.headers, request.stream())
 
 
 @router.get("/upload/query", response_class=StreamingResponse)
 def query_recent(request: Request):
-    """默认返回原图清单，显式指定 status_only=1 时只返回编号和状态。"""
+    """默认返回分类原图清单，status_only=1 时仅返回编号、状态和类型。"""
     if request.query_params:
         if request.query_params.multi_items() != [("status_only", "1")]:
             raise upload_service.UploadError(400, "仅接受 status_only=1")
@@ -70,7 +70,7 @@ async def card_id(request: Request) -> int:
 
 @router.post("/upload/identify")
 def identify_original(request: Request, question_id: int = Depends(card_id)):
-    """按编号识别，返回当前状态，不返回模型文本。"""
+    """按编号识别错题截图并返回当前状态，多题截图返回 409。"""
     status = upload_service.identify_original(question_id, request.state.pictures)
     return JSONResponse(
         {"question_id": question_id, "status": status}, 202 if status == 1 else 200

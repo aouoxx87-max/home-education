@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react'
 import { useRecent } from './useRecent'
-import { saveOriginal, UnconfirmedUpload, type Original } from '../../api/upload'
+import { saveOriginal, UnconfirmedUpload, type Original, type UploadType } from '../../api/upload'
 import { Dialog } from '../../components/dialog'
 import { validate } from './validate'
 import './upload.css'
@@ -103,15 +103,21 @@ function OriginalViewer({
   )
 }
 
+const labels = { single: '错题截图', multi: '多题截图' }
+
+type Draft = { file: File }
 type OpenReview = (originId: number) => void
 
 /** 管理待传图、保存回执和独立的共享列表。 */
 export function Upload({ openReview, scroll }: { openReview: OpenReview; scroll: number }) {
-  const [paper, setPaper] = useState(false)
-  const [unconfirmed, setUnconfirmed] = useState(false)
-  const [file, setFile] = useState<File>()
+  const [type, setType] = useState<UploadType>('single')
+  const label = labels[type]
+  const [unconfirmed, setUnconfirmed] = useState<Draft>()
+  const [draft, setDraft] = useState<Draft>()
+  const file = draft?.file
   const [checking, check] = useState(false),
     [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
   const [error, fail] = useState(''),
     [notice, say] = useState('')
   const [dragging, setDragging] = useState(false)
@@ -146,8 +152,8 @@ export function Upload({ openReview, scroll }: { openReview: OpenReview; scroll:
   async function reload() {
     const selected = selection.current
     if ((await refresh()) && unconfirmed && selected === selection.current) {
-      setUnconfirmed(false)
-      fail('')
+      setUnconfirmed(undefined)
+      setSaveError('')
       say('已刷新，请核对最近上传，避免重复保存。')
     }
   }
@@ -155,7 +161,7 @@ export function Upload({ openReview, scroll }: { openReview: OpenReview; scroll:
   /** 只接受最近一次通过完整校验的选择。 */
   const choose = useCallback(
     async (files: File[]) => {
-      if (paper || writing.current || !files.length) return
+      if (!files.length) return
       selection.current?.abort()
       const ctrl = new AbortController()
       selection.current = ctrl
@@ -167,8 +173,9 @@ export function Upload({ openReview, scroll }: { openReview: OpenReview; scroll:
         if (files.length !== 1) throw new Error('每次只能选择一张图片。')
         await validate(files[0], ctrl.signal)
         if (!ctrl.signal.aborted) {
-          setFile(files[0])
-          setUnconfirmed(false)
+          setDraft({ file: files[0] })
+          setSaveError('')
+          setUnconfirmed(undefined)
         }
       } catch (e) {
         if (!ctrl.signal.aborted) fail(e instanceof Error ? e.message : '无法读取图片。')
@@ -176,7 +183,7 @@ export function Upload({ openReview, scroll }: { openReview: OpenReview; scroll:
         if (!ctrl.signal.aborted) check(false)
       }
     },
-    [paper],
+    [],
   )
 
   useEffect(() => {
@@ -195,31 +202,34 @@ export function Upload({ openReview, scroll }: { openReview: OpenReview; scroll:
     selection.current?.abort()
     selection.current = null
     check(false)
-    setFile(undefined)
-    setUnconfirmed(false)
+    setDraft(undefined)
+    setSaveError('')
+    setUnconfirmed(undefined)
     if (input.current) input.current.value = ''
     fail('')
     say('')
   }
 
-  /** 仅确认按钮触发保存，写入期间冻结选图。 */
+  /** 保存使用点击时的截图与分类，仅清理同一次选择，保留随后选中的新图。 */
   async function save() {
-    if (writing.current || !file || checking || unconfirmed) return
+    if (writing.current || !file || checking || draft === unconfirmed) return
     const ctrl = new AbortController()
     writing.current = ctrl
     setSaving(true)
+    setUnconfirmed(undefined)
+    setSaveError('')
     fail('')
     say('')
     try {
-      await saveOriginal(file, ctrl.signal)
+      await saveOriginal(file, type, ctrl.signal)
       if (ctrl.signal.aborted) return
-      remove()
-      say('上传成功')
+      setDraft((current) => (current === draft ? undefined : current))
+      say(`${label}已保存`)
       void refresh(true)
     } catch (e) {
       if (ctrl.signal.aborted) return
-      setUnconfirmed(e instanceof UnconfirmedUpload)
-      fail(e instanceof Error ? e.message : '保存失败，请重试。')
+      setUnconfirmed(e instanceof UnconfirmedUpload ? draft : undefined)
+      setSaveError(`${label}保存异常。${e instanceof Error ? e.message : '请重试。'}`)
     } finally {
       writing.current = null
       if (!ctrl.signal.aborted) setSaving(false)
@@ -228,22 +238,22 @@ export function Upload({ openReview, scroll }: { openReview: OpenReview; scroll:
 
   /** 以清单内的原始文件打开查看器。 */
   function viewCard(row: Original) {
-    setZoom({ file: row.file, id: row.question_id, title: `共享截图 #${row.question_id}` })
+    setZoom({ file: row.file, id: row.question_id, title: `${labels[row.type]} #${row.question_id}` })
   }
   const selectFile = () => input.current?.click()
   return (
     <main className="upload">
       <div className="composer">
         <section className="hero">
-          <h1>上传错题或试卷截图</h1>
-          <p>保存原图后，可在右侧题卡中识别题目。</p>
+          <h1>上传错题或多题截图</h1>
+          <p>{type === 'single' ? '保存后，可在题卡中识别这道错题。' : '一张图可以包含多道题，整张原图一起保存。'}</p>
         </section>
         <div className="methods" role="group" aria-label="截图类型">
-          <button aria-pressed={paper} disabled={saving || checking} onClick={() => setPaper(true)}>
+          <button aria-pressed={type === 'multi'} onClick={() => setType('multi')}>
             <FileText size={18} />
-            试卷截图<small>暂未开放</small>
+            多题截图
           </button>
-          <button aria-pressed={!paper} onClick={() => setPaper(false)}>
+          <button aria-pressed={type === 'single'} onClick={() => setType('single')}>
             <Image size={18} />
             错题截图
           </button>
@@ -253,8 +263,7 @@ export function Upload({ openReview, scroll }: { openReview: OpenReview; scroll:
           type="file"
           hidden
           accept="image/jpeg,image/png"
-          aria-label="错题截图"
-          disabled={saving || paper}
+          aria-label={label}
           onChange={(e) => {
             void choose(Array.from(e.target.files ?? []))
             e.target.value = ''
@@ -264,7 +273,7 @@ export function Upload({ openReview, scroll }: { openReview: OpenReview; scroll:
           className={'dropzone' + (dragging ? ' over' : '')}
           onDragOver={(e) => {
             e.preventDefault()
-            if (!paper && !saving && !zoom) setDragging(true)
+            if (!zoom) setDragging(true)
           }}
           onDragLeave={() => setDragging(false)}
           onDrop={(e) => {
@@ -273,18 +282,10 @@ export function Upload({ openReview, scroll }: { openReview: OpenReview; scroll:
             if (!zoom) void choose(Array.from(e.dataTransfer.files))
           }}
         >
-          {paper ? (
-            <div className="drop">
-              <FileText size={36} />
-              <strong>试卷截图暂未开放</strong>
-              <button className="link" onClick={() => setPaper(false)}>
-                返回错题截图
-              </button>
-            </div>
-          ) : file ? (
+          {file ? (
             <>
               <div className="row confirm">
-                <h2>确认截图</h2>
+                <h2>确认{label}</h2>
                 <span>请检查图片中是否有个人信息</span>
               </div>
               <div className="attachment">
@@ -296,14 +297,14 @@ export function Upload({ openReview, scroll }: { openReview: OpenReview; scroll:
                   <Screenshot alt="待上传截图" file={file} />
                 </button>
                 <div className="row pending">
-                  <button className="link" disabled={saving} onClick={remove}>
+                  <button className="link" onClick={remove}>
                     <X size={16} />
                     移除
                   </button>
-                  <button className="outlined" disabled={saving} onClick={selectFile}>
+                  <button className="outlined" onClick={selectFile}>
                     更换图片
                   </button>
-                  <button className="save" disabled={checking || saving || unconfirmed} onClick={save}>
+                  <button className="save" disabled={checking || saving || draft === unconfirmed} onClick={save}>
                     <CloudUpload size={16} />
                     {saving ? '保存中…' : '上传并保存'}
                   </button>
@@ -319,39 +320,38 @@ export function Upload({ openReview, scroll }: { openReview: OpenReview; scroll:
               <span className="tile">
                 <CloudUpload size={38} />
               </span>
-              <strong>上传错题截图</strong>
+              <strong>上传{label}</strong>
               <span>拖拽图片到这里，或按 ⌘ V / Ctrl V 粘贴</span>
               <small>JPG、PNG　·　一次一张　·　最大 16 MiB</small>
               <span className="cta">
                 <Plus size={18} />
-                选择图片
+                选择{label}
               </span>
             </button>
           )}
-          {!paper && (
-            <>
-              {checking && <p role="status">正在检查图片…</p>}
-              {error && (
-                <p role="alert">
-                  {error}
-                  {unconfirmed && (
-                    <button className="link" disabled={state === 'loading'} onClick={reload}>
-                      刷新并核对
-                    </button>
-                  )}
-                </p>
+          {checking && <p role="status">正在检查图片…</p>}
+          {error && <p role="alert">{error}</p>}
+          {saveError && (
+            <p role="alert">
+              {saveError}
+              {unconfirmed && (
+                <button className="link" disabled={state === 'loading'} onClick={reload}>
+                  刷新并核对
+                </button>
               )}
-              {notice && (
-                <p role="status" className="saved">
-                  {notice}
-                </p>
-              )}
-              <p className="hint">
-                <Info size={16} />
-                上传仅保存原图，点击「题目识别」后开始识别。
-              </p>
-            </>
+            </p>
           )}
+          {notice && (
+            <p role="status" className="saved">
+              {notice}
+            </p>
+          )}
+          <p className="hint">
+            <Info size={16} />
+            {type === 'single'
+              ? '上传仅保存原图，点击「题目识别」后开始识别。'
+              : '多题截图仅保存原图，不拆分、不识别。'}
+          </p>
         </section>
       </div>
       <RecentCards cards={cards} reload={reload} view={viewCard} openReview={openReview} />
@@ -419,7 +419,7 @@ function RecentCards({
           const job = active.get(id)
           const date = new Date(row.create_time)
           return (
-            <article key={id} aria-label={`题卡 ${id}`} className={status === 1 ? 'busy' : ''}>
+            <article key={id} aria-label={`${labels[row.type]}题卡 ${id}`} className={status === 1 ? 'busy' : ''}>
               <div className="row caption">
                 <button
                   aria-label="删除题卡"
@@ -442,33 +442,38 @@ function RecentCards({
                 <Screenshot alt={`截图 ${id}`} file={row.file} />
               </button>
               <div className="foot">
-                <button
-                  className={['idle', 'running', 'done'][status]}
-                  disabled={status === 1 || !!job}
-                  onClick={(event) => {
-                    if (event.detail > 1) return
-                    if (status === 2) openReview(id)
-                    else void identify(id)
-                  }}
-                >
-                  {status === 0 ? (
-                    <>
-                      <ScanText size={16} />
-                      题目识别
-                    </>
-                  ) : status === 1 ? (
-                    <>
-                      <LoaderCircle className="spinner" size={16} />
-                      识别中
-                    </>
-                  ) : (
-                    <>
-                      <ClipboardCheck size={17} />
-                      题目审核
-                      <ChevronRight size={14} />
-                    </>
-                  )}
-                </button>
+                <span>{labels[row.type]}</span>
+                {row.type === 'single' ? (
+                  <button
+                    className={['idle', 'running', 'done'][status]}
+                    disabled={status === 1 || !!job}
+                    onClick={(event) => {
+                      if (event.detail > 1) return
+                      if (status === 2) openReview(id)
+                      else void identify(id)
+                    }}
+                  >
+                    {status === 0 ? (
+                      <>
+                        <ScanText size={16} />
+                        题目识别
+                      </>
+                    ) : status === 1 ? (
+                      <>
+                        <LoaderCircle className="spinner" size={16} />
+                        识别中
+                      </>
+                    ) : (
+                      <>
+                        <ClipboardCheck size={17} />
+                        题目审核
+                        <ChevronRight size={14} />
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <span className="stored">已保存原图</span>
+                )}
               </div>
             </article>
           )
