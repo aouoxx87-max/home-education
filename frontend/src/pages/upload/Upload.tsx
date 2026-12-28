@@ -106,7 +106,7 @@ function OriginalViewer({
 const labels = { single: '错题截图', multi: '多题截图' }
 
 type Draft = { file: File }
-type OpenReview = (originId: number) => void
+type OpenReview = (originId: number, split?: boolean) => void
 
 /** 管理待传图、保存回执和独立的共享列表。 */
 export function Upload({ openReview, scroll }: { openReview: OpenReview; scroll: number }) {
@@ -350,7 +350,7 @@ export function Upload({ openReview, scroll }: { openReview: OpenReview; scroll:
             <Info size={16} />
             {type === 'single'
               ? '上传仅保存原图，点击「题目识别」后开始识别。'
-              : '多题截图仅保存原图，不拆分、不识别。'}
+              : '上传仅保存原图，点击「多题识别」可进入分题页。'}
           </p>
         </section>
       </div>
@@ -472,7 +472,10 @@ function RecentCards({
                     )}
                   </button>
                 ) : (
-                  <span className="stored">已保存原图</span>
+                  <button className="idle" disabled={!!job} onClick={() => openReview(id, true)}>
+                    <ScanText size={16} />
+                    多题识别
+                  </button>
                 )}
               </div>
             </article>

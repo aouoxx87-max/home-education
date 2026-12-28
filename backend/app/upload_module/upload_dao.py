@@ -5,6 +5,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Literal
 
+from app.multi_module import multi_dao
 from app.question_module import question_service
 
 from .upload_model import OriginalQuestion, UploadType
@@ -52,6 +53,7 @@ def initialize() -> None:
             ON t_original_question(create_time DESC, question_id DESC)""")
         check_index(db)
         question_service.initialize(db)
+        multi_dao.initialize(db)
         db.execute("UPDATE t_original_question SET status=0 WHERE status=1")
 
 
@@ -98,7 +100,8 @@ def save_original(data: bytes, kind: UploadType) -> OriginalQuestion:
     return OriginalQuestion(question_id=key, image=data, type=kind, **row)
 
 
-RECENT = "FROM t_original_question ORDER BY create_time DESC,question_id DESC LIMIT 6"
+PUBLIC = "NOT EXISTS (SELECT 1 FROM t_multi_crop WHERE origin_id=question_id)"
+RECENT = f"FROM t_original_question WHERE {PUBLIC} ORDER BY create_time DESC,question_id DESC LIMIT 6"
 
 
 def query_recent() -> list[OriginalQuestion]:
@@ -119,15 +122,16 @@ def claim(question_id: int) -> bytes | int | Literal["multi"] | None:
     """只认领错题截图，未认领时区分多题、已有状态和缺失。"""
     with database() as db:
         row = db.execute(
-            """UPDATE t_original_question SET status=1
-               WHERE question_id=? AND type='single'
+            f"""UPDATE t_original_question SET status=1
+               WHERE question_id=? AND type='single' AND {PUBLIC}
                  AND (status=0 OR status IS NULL) RETURNING image""",
             (question_id,),
         ).fetchone()
         if row:
             return row["image"]
         current = db.execute(
-            "SELECT status,type FROM t_original_question WHERE question_id=?", (question_id,)
+            f"SELECT status,type FROM t_original_question WHERE question_id=? AND {PUBLIC}",
+            (question_id,),
         ).fetchone()
         if current and current["type"] != "single":
             return "multi"
@@ -144,14 +148,15 @@ def finish(db: sqlite3.Connection, question_id: int, status: int) -> bool:
 
 
 def delete_original(question_id: int) -> bool:
-    """按主键删除一张原图并报告是否命中。"""
+    """仅允许删除用户上传的原图，同时取消未完成的分题。"""
     with database() as db:
-        return (
-            db.execute(
-                "DELETE FROM t_original_question WHERE question_id=?", (question_id,)
-            ).rowcount
-            == 1
-        )
+        row = db.execute(
+            f"DELETE FROM t_original_question WHERE question_id=? AND {PUBLIC} RETURNING type",
+            (question_id,),
+        ).fetchone()
+        if row and row["type"] == "multi":
+            multi_dao.remove_parent(db, question_id)
+        return row is not None
 
 
 def is_identifying(question_id: int) -> bool:

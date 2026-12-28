@@ -52,8 +52,8 @@ def query_recent(request: Request):
     return StreamingResponse(body, media_type=media_type)
 
 
-async def card_id(request: Request) -> int:
-    """只允许单个正整数编号，拒绝额外参数和非空请求体。"""
+def query_id(request: Request) -> int:
+    """只允许单个正整数编号，拒绝额外参数。"""
     params = request.query_params
     raw = params.get("id", "")
     if (
@@ -62,10 +62,16 @@ async def card_id(request: Request) -> int:
         or int(raw) > 2**63 - 1
     ):
         raise upload_service.UploadError(400, "请提供唯一有效的题卡编号")
+    return int(raw)
+
+
+async def card_id(request: Request) -> int:
+    """读取单个题卡编号并拒绝非空请求体。"""
+    key = query_id(request)
     async for chunk in request.stream():
         if chunk:
             raise upload_service.UploadError(400, "题卡操作不接受请求体")
-    return int(raw)
+    return key
 
 
 @router.post("/upload/identify")

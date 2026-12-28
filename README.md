@@ -4,9 +4,30 @@
 
 **所有能打开本页的人都可以查看最近六张原图、发起单题识别、删除题卡，也可以按来源编号查看、编辑历史题目并对照仍保留的原图。** 本机不同使用者共享同一个库。原图及其元数据会完整保留，请先遮挡姓名、学校等个人信息。六张是展示上限，更早的记录仍然保留，删除后从历史记录补位。保存结果不明时先刷新并核对，避免重复上传。
 
-默认选择「错题截图」，一张图里有多道题时可切换到「多题截图」。两种类型都支持预览、替换、移除和确认保存。保存以点击时的图片和类型为准，期间切换类型不会改变本次提交，回执也不会清除新选的图。每张图完整保存为一条记录，成功后刷新最近六张。题卡显示截图类型，只有错题截图提供识别和审核入口。多题截图不裁切、不分题、不调用模型，也不接入 `multi_system_prompt`。点题卡图片可放大和切换，左上角圆圈 × 会直接删除该编号原图。**点击「题目识别」或在审核页点击「确认生成」会把对应原图发送到方舟，可能产生费用。详情页点击「生成动画讲解」会发送已保存的题干、解析、答案和静态 SVG，也可能产生费用。** 删除不能撤回已发送的请求。按卡识别成功后会在本机保存完整识别原文。需要配图的题目可能再发送一次同一张原图和题干，产生额外模型费用。删除原图不会删除已保存的题目。
+默认选择「错题截图」，一张图里有多道题时可切换到「多题截图」。两种类型都支持预览、替换、移除和确认保存。保存以点击时的图片和类型为准，期间切换类型不会改变本次提交，回执也不会清除新选的图。每张图完整保存为一条记录，成功后刷新最近六张。错题截图提供「题目识别」和「题目审核」，多题截图提供「多题识别」入口。两种上传都不自动调用模型。点题卡图片可放大和切换，左上角圆圈 × 会直接删除该编号原图。**点击「题目识别」或在审核页点击「确认生成」会把对应原图发送到方舟，可能产生费用。详情页点击「生成动画讲解」会发送已保存的题干、解析、答案和静态 SVG，也可能产生费用。** 删除不能撤回已发送的请求。按卡识别成功后会在本机保存完整识别原文。需要配图的题目可能再发送一次同一张原图和题干，产生额外模型费用。删除原图不会删除已保存的题目。
 
-「练习与考试」「家长总结」暂未开放。四个入口分别使用 `#upload`、`#mistakes`、`#practice`、`#summary`。旧书签 `#math/upload`、历史详情和未知地址均回到上传页。旧的学科、试卷、登录和学习接口已移除。
+「智能分析」「家长总结」暂未开放。四个入口分别使用 `#upload`、`#mistakes`、`#practice`、`#summary`。旧书签 `#math/upload`、历史详情和未知地址均回到上传页。旧的学科、试卷、登录和学习接口已移除。
+
+## 多题识别
+
+在最近上传点击「多题识别」进入 `#multi?id=原图编号`。进入、刷新、返回或放大只读取原图与已有进度。**点击「开始分题」或「重新分题」会把整张原图发送到方舟一次，确认识别并保存时每道选中题的裁切图会单独发送一次，按需配图可能再发送一次，均可能计费。** 请先遮挡个人信息。删除或离开不能撤回已发请求。
+
+- 按阅读顺序展示题目。红框代表模型辨认的批改痕迹，不能代替人工判断。「只看错题」仅展示有标记的题，全选和批量提交只作用于当前可见、已定位且未提交的题目。点击题框或卡片可互相定位。
+- 用「调整题框」移动或拖动四角，缺框时在原图上拖出新框。可删除或补至四框。确认前的选择和调整仅保留在当前页面。按方向修正后的完整位图取像素，左上向下取整，右下向上取整，多框按顺序靠左纵向拼接，空白处填白，不截取框间内容。
+- 「确认分题」先在浏览器 Canvas 生成实际提交文件，默认 PNG，超过 16 MiB 时改用 JPEG，仍过大或超过 2400 万像素需调整。只有预览中的「确认识别并保存」才按题提交，最多两题并发。离开后不继续发排队项。回执不明先刷新，失败项单独点击「重试本题」再确认。已入库题可按独立原图编号进入审核。
+- 分题提示词直接引用 `multi_system_prompt.system_prompt`。用户消息为本卡原图和「请按系统规则找出图片中的每一道题及其位置，只输出 JSON。」。结果含 quality、按阅读顺序的 questions。保留 label、text、section、hasFigure、hasMistakeMark、isListening、unclear、partial 和 regions。每框 x、y、w、h 是 0 到 1000 的整数，宽高必须为正且不越界。无有效定位时整题待补框，不猜测位置。
+
+### 分题数据
+
+同一私有 SQLite 和启动事务内新增下表，已有原图与题目表结构不变。模型均在写事务外调用。
+
+| 表 | 字段与约束 |
+| --- | --- |
+| `t_multi_split` | `parent_id INTEGER PRIMARY KEY` 对应 multi 原图编号，`version INTEGER` 按次递增，`phase TEXT` 为 processing、ready 或 failed，没有记录时查询返回 idle。成功后 `result TEXT` 保存经校验的 JSON，`width/height INTEGER` 为方向修正后的整图宽高。启动只把中断的分题标为 failed。 |
+| `t_multi_crop` | `parent_id INTEGER` 与从 0 开始的 `position INTEGER` 组成主键，题号文字可以重复。`origin_id INTEGER UNIQUE` 指向独立 single 裁图，`regions TEXT` 保存已提交的有序框 JSON，`attempt INTEGER` 记录认领次数。 |
+
+裁图写入 `t_original_question` 并在同一事务置 1，按来源关联 `t_question.origin_id`。最近六张和上传页的按编号操作排除内部裁图。子题状态仍用 0、1、2 区分未入库、进行中和已入库。重试仅允许当前次数且状态为 0 的子题，沿用其裁图编号。单题入库和 1→2 仍同事务提交。删除整图同事务移除分题结果和未入库的裁图，迟到响应无法复活它们。已入库题目的裁图和来源关系独立保留。
+
 
 ## 我的错题本
 
@@ -87,7 +108,7 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 
 ## 请求边界
 
-只使用回环监听及 `--no-proxy-headers`。Host 必须是实际监听端口上的 `127.0.0.1`、`localhost`、`ark-vision.localhost` 或 `[::1]`。所有 `/upload`、`/upload/*`、`/notebook/*` 和 `/question/*` 接口均须携带 `X-Xiaoxiao-Request: 1`。POST 和 DELETE 必须带同源 Origin，GET 可省略，提供时须与协议、主机和端口完全一致。Sec-Fetch-Site 如存在必须为 same-origin。Referer 如存在须同源。不开 CORS，不支持跨站预检，不使用 Cookie 或会话。前端不携带凭据、不跟随重定向、不自动重发。以上措施限制浏览器跨站访问，无法防范能直接访问本机服务或文件的恶意进程。
+只使用回环监听及 `--no-proxy-headers`。Host 必须是实际监听端口上的 `127.0.0.1`、`localhost`、`ark-vision.localhost` 或 `[::1]`。所有 `/multi/*`、`/upload`、`/upload/*`、`/notebook/*` 和 `/question/*` 接口均须携带 `X-Xiaoxiao-Request: 1`。POST 和 DELETE 必须带同源 Origin，GET 可省略，提供时须与协议、主机和端口完全一致。Sec-Fetch-Site 如存在必须为 same-origin。Referer 如存在须同源。不开 CORS，不支持跨站预检，不使用 Cookie 或会话。前端不携带凭据、不跟随重定向、不自动重发。以上措施限制浏览器跨站访问，无法防范能直接访问本机服务或文件的恶意进程。
 
 | 请求 | 输入 | 成功响应 |
 | --- | --- | --- |
@@ -96,6 +117,10 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 | GET `/upload/query?status_only=1` | 仅指定此参数 | 200 JSON 数组，每项只有 `question_id`、数字 `status` 和 `type`，不含图片 |
 | POST `/upload/identify?id=123` | 单个真实题卡编号，无请求体 | JSON 包含 `question_id` 和 `status`。识别中返回 202、状态 1，完成返回 200、状态 2。多题截图返回 409，状态不变 |
 | DELETE `/upload/delete?id=123` | 单个真实题卡编号，无请求体 | 204 空响应，可删除识别中的题卡 |
+| GET `/multi/query?id=123` | 唯一多题原图编号，空请求体 | 200 JSON，phase、version、quality、questions。每项增加 origin_id、attempt 和 status。无原图或非 multi 返回 404 |
+| GET `/multi/image?id=123` | 同上 | 200 原图 JPEG 或 PNG 字节 |
+| POST `/multi/identify?id=123` | 同上，另传 `If-Match: "0"`（取刚读到的 version） | 200 最新分题快照。正在处理、已有结果或旧版本返回 409。无题返回 422，模型结构异常返回 502 |
+| POST `/multi/confirm?id=123` | multipart/form-data，image 为预览裁图，item 为含 position、attempt、regions 的 JSON 文本 | 200 JSON，position、origin_id、status=2。无对应题目返回 404，过期或重复提交返回 409，题框或尺寸无效返回 422 |
 | GET `/notebook/overview` | 无参数，无请求体 | `counts`、`subjects`（每组含 subject 和四个计数）、`recent`（最多三张题卡） |
 | GET `/notebook/list` | 可选 `subject`、`keyword`、`tag`、`difficulty`、`review_status`、`sort`、`page`、`page_size` | `scope_total` 学科范围题数、`tags` 可选知识点、`counts` 页签计数、`total` 匹配总量、`items` 当前页 |
 | DELETE `/notebook/delete?id=123` | 唯一题目主键 `t_question.id`，无请求体 | 204 空响应，同事务复位仍存在的对应原图状态 |
@@ -190,7 +215,7 @@ curl --noproxy '*' --get --data-urlencode 'data=已知 A + B = 8，画出线段�
 
 按卡操作仅接受单个十进制正整数 `id`（无前导零，最大 9223372036854775807），多余参数或非空请求体返回 400，记录不存在或重复删除返回 404。查询时间使用 UTC，页面按浏览器本地时区展示。
 
-多题截图保持初始状态 0，题卡显示「已保存原图」。单题识别在原子更新中限定 `type='single'`，多题编号无法认领，也不会触发模型。错题截图的状态规则如下。
+多题截图保持初始状态 0，题卡显示「多题识别」。单题识别在原子更新中限定 `type='single'`，多题编号无法认领，也不会触发模型。错题截图的状态规则如下。
 
 - 0 对应「题目识别」，历史 NULL 视为 0。短事务用 UPDATE RETURNING 将目标状态改为 1 并取原图。已在识别或已完成时直接返回现状。
 - 1 对应「识别中」。提交后按文件字节确定 JPEG 或 PNG，复用共享客户端与原试题提示词，事务外识别一次，再按需绘图至多一次。不同编号可并行，上传识别不会读取固定桌面文件。
@@ -207,7 +232,7 @@ curl --noproxy '*' --get --data-urlencode 'data=已知 A + B = 8，画出线段�
 git diff --check
 ```
 
-开发时在两个终端分别运行以下命令。后端显式放行同一开发端口，Vite 只代理上传、审核与错题本模块的精确路径并保留浏览器的 Host 和 Origin。用 `http://127.0.0.1:5173/` 打开。正式启动脚本会清除开发端口。
+开发时在两个终端分别运行以下命令。后端显式放行同一开发端口，Vite 只代理上传、分题、审核与错题本模块的精确路径并保留浏览器的 Host 和 Origin。用 `http://127.0.0.1:5173/` 打开。正式启动脚本会清除开发端口。
 
 ```sh
 XINGYA_VISION_DIR="$(mktemp -d)" XINGYA_VITE_PORT=5173 backend/.venv/bin/python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 --no-access-log --no-proxy-headers

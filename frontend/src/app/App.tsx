@@ -4,6 +4,7 @@ import brand from './wordmark.svg?inline'
 import { Upload } from '../pages/upload/Upload'
 
 const Notebook = lazy(() => import('../pages/notebook/Notebook'))
+const Multi = lazy(() => import('../pages/multi/Multi'))
 const Review = lazy(() => import('../pages/review/Review'))
 
 const pages = [
@@ -25,15 +26,17 @@ export function App() {
   const [hash, setHash] = useState(location.hash)
   const page = hash.startsWith('#mistakes?') || hash.startsWith('#notebook/detail') ? pages[1] : pages.find(page => page.hash === hash) ?? pages[0]
   const origin = reviewOrigin(hash)
+  const multi = hash === '#multi' || hash.startsWith('#multi?')
+  const parent = Number(/^#multi\?id=([1-9][0-9]*)$/.exec(hash)?.[1])
   const dirty = useRef(false)
   const scroll = useRef<number>(history.state?.uploadScroll ?? 0)
 
   /** 进入前同时保存返回位置，刷新审核页后也能恢复。 */
-  function openReview(id: number) {
+  function openReview(id: number, split = false) {
     scroll.current = window.scrollY
     const state = { uploadScroll: scroll.current }
     history.replaceState(state, '')
-    history.pushState(state, '', '#review?origin_id=' + id)
+    history.pushState(state, '', (split ? '#multi?id=' : '#review?origin_id=') + id)
     setHash(location.hash)
     window.scrollTo(0, 0)
   }
@@ -48,13 +51,13 @@ export function App() {
         history.pushState({ uploadScroll: scroll.current }, '', hash)
         return
       }
-      scroll.current = history.state?.uploadScroll ?? (origin !== undefined ? scroll.current : 0)
+      scroll.current = history.state?.uploadScroll ?? (origin !== undefined || multi ? scroll.current : 0)
       setHash(next)
       window.scrollTo(0, 0)
     }
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)
-  }, [hash, origin])
+  }, [hash, origin, multi])
 
   return (
     <>
@@ -75,7 +78,11 @@ export function App() {
           </nav>
         </div>
       </header>
-      {origin !== undefined ? (
+      {multi ? (
+        <Suspense fallback={<main className="unavailable">正在加载多题截图…</main>}>
+          <Multi key={hash} parent={Number.isSafeInteger(parent) ? parent : null} />
+        </Suspense>
+      ) : origin !== undefined ? (
         <Suspense fallback={<main className="unavailable">正在加载审核页…</main>}>
           <Review key={hash} origin={origin} dirty={dirty} />
         </Suspense>

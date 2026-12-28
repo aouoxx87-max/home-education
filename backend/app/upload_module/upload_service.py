@@ -1,6 +1,7 @@
 import json
 import logging
 from collections.abc import AsyncIterable, Iterator
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from io import BytesIO
 from secrets import token_hex
@@ -94,6 +95,16 @@ async def save_upload(
     headers: Headers, stream: AsyncIterable[bytes]
 ) -> dict[str, int | str]:
     """流式解析单文件和可选类型，旧客户端未传类型时按错题截图处理。"""
+    async with image_form(headers, stream, "type") as (file, field):
+        kind = "single" if field is None else field
+        if kind not in ("single", "multi"):
+            raise UploadError(422, "type 只允许 single 或 multi")
+        return await run_in_threadpool(store, file, kind)
+
+
+@asynccontextmanager
+async def image_form(headers: Headers, stream: AsyncIterable[bytes], field: str):
+    """限制一个 image 和至多一个指定文本字段，消费完毕关闭上传文件。"""
     if (
         headers.get("content-type", "").partition(";")[0].strip().lower()
         != "multipart/form-data"
@@ -117,15 +128,12 @@ async def save_upload(
             headers, limited_stream(), max_files=1, max_fields=1
         ).parse()
     except MultiPartException:
-        raise UploadError(422, "请提交一个 image 文件和至多一个 type 字段") from None
+        raise UploadError(422, "请提交一个 image 文件和至多一个文本字段") from None
     else:
         file = form.get("image")
-        if not isinstance(file, UploadFile) or len(form.multi_items()) != (2 if "type" in form else 1):
+        if not isinstance(file, UploadFile) or len(form.multi_items()) != (2 if field in form else 1):
             raise UploadError(422, "仅可提交一个 image 文件字段")
-        kind = form.get("type", "single")
-        if kind not in ("single", "multi"):
-            raise UploadError(422, "type 只允许 single 或 multi")
-        return await run_in_threadpool(store, file.file, kind)
+        yield file.file, form.get(field)
     finally:
         if form is not None:
             await form.close()
@@ -189,10 +197,15 @@ def identify_original(question_id: int, pictures: PictureService) -> int:
     if claimed is None:
         raise UploadError(404, "题卡不存在")
     if claimed == "multi":
-        raise UploadError(409, "多题截图仅保存原图，不支持单题识别")
+        raise UploadError(409, "请从多题识别页面进行分题")
     if isinstance(claimed, int):
         return claimed
 
+    return identify_claimed(question_id, claimed, pictures)
+
+
+def identify_claimed(question_id: int, claimed: bytes, pictures: PictureService) -> int:
+    """复用已提交的认领，事务外识别和按需绘图，原子完成题目与原图状态。"""
     committed = False
     try:
         _, mime = image_type(claimed)

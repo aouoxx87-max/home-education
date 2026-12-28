@@ -17,7 +17,7 @@ from openai import (
     OpenAIError,
 )
 
-from . import picture_system_prompt, question_system_prompt, video_system_prompt
+from . import multi_system_prompt, picture_system_prompt, question_system_prompt, video_system_prompt
 
 IMAGE_PATH = Path("/Users/bytedance/Desktop/应用题.png")
 QUESTION = "请按系统规则处理输入材料。"
@@ -56,6 +56,15 @@ class PictureService:
             lambda: data_url(data, mime),
         )
 
+    def split_upload(self, data: bytes, mime: str) -> str:
+        """仅将当前多题原图和固定分题指令交给共享客户端一次。"""
+        return self._run(
+            "split",
+            multi_system_prompt.system_prompt,
+            "请按系统规则找出图片中的每一道题及其位置，只输出 JSON。",
+            lambda: data_url(data, mime),
+        )
+
     def generate_picture(
         self, data: str, *, upload: tuple[bytes, str] | None = None
     ) -> str:
@@ -73,7 +82,7 @@ class PictureService:
 
     def _run(
         self,
-        operation: Literal["identify", "generate", "animation"],
+        operation: Literal["split", "identify", "generate", "animation"],
         system_prompt: str,
         instruction: str,
         source: Callable[[], str] | None = None,
