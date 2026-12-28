@@ -9,7 +9,7 @@ const Review = lazy(() => import('../pages/review/Review'))
 const pages = [
   { hash: '#upload', title: '上传错题', icon: CirclePlus },
   { hash: '#mistakes', title: '错题本', icon: BookOpen },
-  { hash: '#practice', title: '练习与考试', icon: ClipboardCheck },
+  { hash: '#practice', title: '智能分析', icon: ClipboardCheck },
   { hash: '#summary', title: '家长总结', icon: ChartColumn },
 ] as const
 
