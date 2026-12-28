@@ -31,7 +31,7 @@ def safe_animation(value: object) -> str | None:
         if len(notes) != 1 or not valid_narration(notes[0]):
             return None
         return value if valid_scene(root) else None
-    except (ET.ParseError, ValueError, UnicodeError, RecursionError):
+    except (ET.ParseError, ValueError, RecursionError):
         return None
 
 
