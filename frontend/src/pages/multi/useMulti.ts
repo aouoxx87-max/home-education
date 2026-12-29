@@ -13,29 +13,35 @@ function snapshot(parent: number, cut: Cut): Attempt {
   return { parent, version, position, revision, attempt, regions: regions.map(r => ({ ...r })) }
 }
 
-/** 共享位置与本次回执分开解释。只有已认领的尝试才对应 attempt+1。 */
-function reconcile(page: Page | undefined, job: Local): Progress {
-  if (!job.receipt) return job
-  const { target: t, rejection } = job.receipt
+/** 副作用已认领时 attempt+1；位置、可见性修订和有序裁框也必须同时匹配。 */
+function matchedRow(page: Page | undefined, t: Attempt, claimed: boolean) {
   const row = page?.questions[t.position]
+  if (page?.phase === 'ready' && page.parent === t.parent && page.version === t.version && row && !row.removed &&
+      row.revision === t.revision && row.attempt === t.attempt + Number(claimed) &&
+      row.regions.length === t.regions.length && t.regions.every((r, i) => {
+        const other = row.regions[i]
+        return r.x === other.x && r.y === other.y && r.w === other.w && r.h === other.h
+      })) return row
+}
+
+/** 直接成功以本次回执为据；不明回执只能从完全匹配的共享记录取得来源。 */
+function reconcile(page: Page | undefined, job: Local): Progress {
+  if (job.origin || !job.receipt) return job
+  const { target: t, rejection } = job.receipt
   const claimed = rejection?.claimed !== false
-  const matches = page?.phase === 'ready' && page.parent === t.parent && page.version === t.version && row && !row.removed &&
-    row.revision === t.revision && row.attempt === t.attempt + Number(claimed) &&
-    row.regions.length === t.regions.length && t.regions.every((r, i) => {
-      const other = row.regions[i]
-      return r.x === other.x && r.y === other.y && r.w === other.w && r.h === other.h
-    })
-  if (matches && row.status === 0 && rejection && claimed) {
+  const row = matchedRow(page, t, claimed)
+  if (row?.status === 0 && rejection && claimed) {
     return { label: rejection.message, failed: true, knownFailure: true }
   }
-  if (matches && !rejection) {
+  if (row && !rejection) {
     if (row.status === 2) return { label: '已核对到匹配的入库记录（不能据此判断计费归属）', origin: row.origin_id! }
     if (row.status === 1) return { label: '匹配的记录仍在识别，正在核对', uncertain: true }
     if (row.status === 0) return { label: '匹配的记录在本机未入库，上游可能已计费', failed: true, uncertain: true }
   }
-  const shared = row?.status === 2 ? '共享位置已入库' : row?.status === 1 ? '共享位置正在识别' : '共享位置未确认入库'
+  const status = page?.questions[t.position]?.status
+  const shared = status === 2 ? '共享位置已入库' : status === 1 ? '共享位置正在识别' : '共享位置未确认入库'
   if (rejection && !claimed) return {
-    label: '本次预览未认领' + (matches ? '：' + rejection.message : '') + '；' + shared, failed: true, uncertain: true,
+    label: '本次预览未认领' + (row ? '：' + rejection.message : '') + '；' + shared, failed: true, uncertain: true,
   }
   return { label: shared + (rejection ? '；旧回执不适用于当前尝试' : '；无法确认本次提交，结果未知'),
     failed: true, uncertain: true }
@@ -77,8 +83,12 @@ export function useMulti(parent: number) {
           if (signal.aborted) break
           setPage(next)
           setProblem('')
-          // 已收到的成功回执交回共享状态展示，不覆盖队列及仍需对账的项。
-          setProgress(old => Object.fromEntries(Object.entries(old).filter(([, job]) => !job.origin)))
+          // 只有共享行已指向同一个成功来源才交回共享展示，不能因一次 GET 改绑回执。
+          setProgress(old => Object.fromEntries(Object.entries(old).filter(([, job]) => {
+            if (!job.origin || !job.receipt) return true
+            const shared = matchedRow(next, job.receipt.target, true)
+            return shared?.status !== 2 || shared.origin_id !== job.origin
+          })))
           if (next.phase === 'ready' || next.phase === 'processing') setWarning('')
         } catch (error) {
           if (!signal.aborted) setProblem(message(error))
@@ -110,7 +120,7 @@ export function useMulti(parent: number) {
   }, [parent, refresh])
 
   const watching = page?.phase === 'processing' || page?.questions.some(q => q.status === 1) ||
-    (busy && Object.values(local).some(job => job.receipt && !job.receipt.rejection))
+    (busy && Object.values(local).some(job => !job.origin && job.receipt && !job.receipt.rejection))
   useEffect(() => {
     if (!watching) return
     const timer = window.setInterval(() => {
@@ -195,7 +205,7 @@ export function useMulti(parent: number) {
         mark({ label: '识别中…' })
         try {
           const origin = await confirm(parent, cut, signal)
-          if (!signal.aborted) mark({ label: '已入库', origin })
+          if (!signal.aborted) mark({ label: '已入库', origin, receipt: { target } })
         } catch (error) {
           if (signal.aborted) return
           mark({ label: '正在核对', receipt: { target, rejection: error instanceof RecognitionRejected ? error : undefined } })

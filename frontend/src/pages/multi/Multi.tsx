@@ -202,7 +202,8 @@ function Workspace({ parent }: { parent: number }) {
           '只显示有明显批改痕迹的题目。全选和确认仅针对当前筛选结果。' : '当前没有带错题标记的分题，可切回全部题目。'}</p>}
         {visible.map(i => {
           const row = rows[i], job = progress[i]
-          const done = !job?.uncertain && (row.status === 2 || !!job?.origin)
+          // 本地排队、在途或对账不明时，不借共享位置的入库来源开题。
+          const origin = job ? job.origin : row.status === 2 ? row.origin_id : null
           const failed = !row.status && (!!row.attempt || !!job?.failed)
           const open = !folded.has(i)
           return <article id={'split-row-' + i} key={i} onClick={e => {
@@ -252,8 +253,8 @@ function Workspace({ parent }: { parent: number }) {
                 onClick={() => adjust(i)}>{row.regions.length ? '调整题框' : '手动补框'}</button>}
             </div>}
             {(job || row.attempt > 0) && <div className="between outcome" role="status">
-              <span>{job?.label || (done ? '已入库' : failed ? '本机未入库，上游可能已计费' : '识别中…')}</span>
-              {done ? <a href={'#review?origin_id=' + (job?.origin ?? row.origin_id)}>查看题目</a>
+              <span>{job?.label || (origin ? '已入库' : failed ? '本机未入库，上游可能已计费' : '识别中…')}</span>
+              {origin ? <a href={'#review?origin_id=' + origin}>查看题目</a>
                 : failed && <button className="link" disabled={locked || editing || !row.regions.length}
                   onClick={() => void prepare([i])}>{chargeWarning(i) ? chargedRetry : '重试本题'}</button>}
             </div>}

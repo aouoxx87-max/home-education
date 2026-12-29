@@ -110,9 +110,10 @@ for (const expires of [false, true]) test(`五秒撤销：${expires ? '到期消
 for (const scenario of ['直接入库', '504迟到成功', '504复位', '断网复位', '断网查失败', '最近六张外', '空题', '其他502']) {
   test(`单图：${scenario}，不自动重发`, async ({ page, baseURL }) => {
     const question_id = await seedSingle(page, baseURL!)
+    const traffic: string[] = []
     let posts = 0, reads = 0
     await page.route('**/upload/identify?*', route => {
-      posts++
+      traffic.push('POST'); posts++
       if (scenario === '直接入库') return route.fulfill({ json: { question_id, status: 2 } })
       if (scenario.startsWith('断网') && posts === 1) return route.abort()
       return route.fulfill({ status: scenario === '空题' || scenario === '其他502' || posts > 1 ? 502 : 504,
@@ -126,10 +127,10 @@ for (const scenario of ['直接入库', '504迟到成功', '504复位', '断网�
       }) : r.continue())
     }
     await page.route('**/upload/query?status_only=1', route => {
-      reads++
+      traffic.push('GET'); reads++
       if (scenario === '断网查失败') return route.abort()
       return route.fulfill({ json: scenario === '最近六张外' ? [] : [{ question_id, type: 'single',
-        status: scenario === '504迟到成功' ? (reads === 1 ? 1 : 2) : 0 }] })
+        status: scenario === '直接入库' ? 2 : scenario === '504迟到成功' ? (reads === 1 ? 1 : 2) : 0 }] })
     })
     await page.goto('/#upload')
     await doubleClick(page.getByRole('button', { name: '题目识别', exact: true }))
@@ -138,6 +139,13 @@ for (const scenario of ['直接入库', '504迟到成功', '504复位', '断网�
     } else if (scenario === '504迟到成功' || scenario === '直接入库') {
       await expect(page.getByRole('button', { name: '题目审核' })).toBeVisible()
       if (scenario === '504迟到成功') expect(reads).toBeGreaterThanOrEqual(2)
+      else {
+        await expect(page.locator('.original-grid article').getByRole('status')).toContainText(
+          `#${question_id} 本次识别已入库；当前共享状态：已入库`)
+        expect(traffic[0]).toBe('POST')
+        expect(traffic.at(-1)).toBe('GET')
+        expect(reads).toBeGreaterThan(0)
+      }
       expect(await page.evaluate(() => sessionStorage.getItem('xiaoxiao:unsettled-originals'))).toBeNull()
     } else {
       const reason = scenario === '最近六张外' ? '已离开最近六张，结果未知' : scenario === '断网查失败' ? '状态查询失败，识别结果未知' : '本机未完成识别，上游可能已计费'
@@ -171,6 +179,144 @@ for (const scenario of ['直接入库', '504迟到成功', '504复位', '断网�
     }
   })
 }
+
+/** 合成最近清单与 API 的 multipart 形状一致，用编号而不是数组位置关联图片。 */
+async function recentReply(image: Buffer, ids: number[], status: number) {
+  const form = new FormData()
+  const items = ids.map(question_id => ({ question_id, status, type: 'single', image: `image_${question_id}`,
+    create_time: '2026-01-01T00:00:00Z' }))
+  form.set('items', JSON.stringify(items))
+  for (const item of items) form.set(item.image, new Blob([new Uint8Array(image)], { type: 'image/png' }), 'card.png')
+  const response = new Response(form)
+  return { contentType: response.headers.get('content-type')!, body: Buffer.from(await response.arrayBuffer()) }
+}
+
+/** 回执由测试显式放行，用于精确排定读、写及离页的先后。 */
+function gate() {
+  let open!: () => void
+  const wait = new Promise<void>(resolve => { open = resolve })
+  return { wait, open }
+}
+
+for (const retryOutside of [true, false]) test(`六张外按编号结算：${retryOutside ? '504 后明确重试' : '首次 POST 在途时被挤出'}`, async ({ page }) => {
+  const x = 41, others = [107, 106, 105, 104, 103, 102], image = await png(page)
+  const first = await recentReply(image, [x], 0), six = await recentReply(image, others, 0)
+  const success = gate(), traffic: string[] = []
+  let posts = 0, full = 0
+  await page.clock.install({ time: new Date('2026-01-01T10:00:00Z') })
+  await page.route('**/upload/query', r => {
+    traffic.push('full'); return r.fulfill(++full === 1 ? first : six)
+  })
+  await page.route('**/upload/query?status_only=1', r => {
+    traffic.push('status'); return r.fulfill({ json: others.map(question_id => ({ question_id, type: 'single', status: 0 })) })
+  })
+  await page.route('**/upload/identify?*', async r => {
+    traffic.push('POST:' + new URL(r.request().url()).searchParams.get('id'))
+    posts++
+    if (retryOutside && posts === 1) return r.fulfill({ status: 504, json: { detail: '等待超时' } })
+    await success.wait
+    return r.fulfill({ json: { question_id: x, status: 2 } })
+  })
+  await page.goto('/#upload')
+  const start = page.getByRole('button', { name: '题目识别', exact: true })
+  await expect(start).toBeEnabled()
+  await page.clock.pauseAt(new Date('2026-01-01T11:00:00Z'))
+  await doubleClick(start)
+  await expect.poll(() => posts).toBe(1)
+  if (retryOutside) {
+    await expect(page.getByText(/未收到明确识别回执/)).toBeVisible()
+    await page.clock.runFor(1)
+  } else {
+    await expect(page.locator('.original-grid article').getByRole('status')).toContainText(`#${x} 本次识别请求中`)
+    await page.clock.runFor(350) // POST 仍挂住时，轻量轮询先发现编号换了，再重读原图清单。
+  }
+  const ids = page.locator('.original-grid article .caption strong')
+  await expect(ids).toHaveText(others.map(id => '#' + id))
+  const note = page.locator('.recent > p[role="status"]').filter({ hasText: '#' + x + ' ' })
+  if (retryOutside) {
+    await expect(note).toContainText('已离开最近六张，结果未知')
+    expect(posts).toBe(1)
+    await doubleClick(note.getByRole('button', { name: retry }))
+  }
+  await expect(note).toContainText(`#${x} 本次识别请求中`)
+  const total = retryOutside ? 2 : 1
+  await expect.poll(() => posts).toBe(total)
+  success.open()
+  await expect(note).toContainText(`#${x} 本次识别已入库`)
+  await expect(note.getByRole('button')).toHaveCount(0)
+  expect(await page.evaluate(() => sessionStorage.getItem('xiaoxiao:unsettled-originals'))).toBeNull()
+  await page.clock.runFor(1)
+  await expect.poll(() => traffic.at(-1)).toBe('status')
+  await page.clock.runFor(8000)
+  await expect(ids).toHaveText(others.map(id => '#' + id))
+  await expect(note).toContainText('本次识别已入库')
+  expect(traffic).toEqual(retryOutside ? ['full', 'POST:41', 'status', 'full', 'POST:41', 'status'] :
+    ['full', 'POST:41', 'status', 'full', 'status'])
+})
+
+for (const order of ['刷新已完成', '刷新仍在途', '迟到旧清单', '核对先失败']) test(`成功回执不覆盖删除后的共享状态：${order}`, async ({ page }) => {
+  const x = 42, image = await png(page), initial = await recentReply(image, [x], 0), old = await recentReply(image, [x], 2)
+  const post = gate(), oldFull = gate(), oldFinished = gate(), trace: string[] = []
+  let full = 0, checks = 0, posts = 0
+  await page.clock.install({ time: new Date('2026-01-01T10:00:00Z') })
+  await page.route('**/upload/query', async r => {
+    trace.push('full:' + ++full)
+    if (full === 2 && (order === '刷新仍在途' || order === '迟到旧清单')) {
+      await oldFull.wait
+      await r.fulfill(order === '迟到旧清单' ? old : initial).catch(() => {})
+      oldFinished.open()
+    } else await r.fulfill(initial)
+  })
+  await page.route('**/upload/query?status_only=1', r => {
+    trace.push('status:' + ++checks)
+    if (order === '核对先失败' && checks === 1) return r.abort()
+    return r.fulfill({ json: [{ question_id: x, type: 'single', status: 0 }] })
+  })
+  await page.route('**/upload/identify?*', async r => {
+    trace.push('POST:' + new URL(r.request().url()).searchParams.get('id')); posts++
+    await post.wait
+    trace.push('200/2'); return r.fulfill({ json: { question_id: x, status: 2 } })
+  })
+  await page.goto('/#upload')
+  const card = page.locator('.original-grid article'), start = card.getByRole('button', { name: '题目识别' })
+  const refresh = page.getByRole('button', { name: '刷新最近上传' })
+  await expect(start).toBeEnabled()
+  await page.clock.pauseAt(new Date('2026-01-01T11:00:00Z'))
+  await doubleClick(start)
+  await expect.poll(() => posts).toBe(1)
+  await refresh.dispatchEvent('click')
+  await expect.poll(() => full).toBe(2)
+  if (order !== '刷新仍在途' && order !== '迟到旧清单') await expect(refresh).toBeEnabled()
+  post.open()
+  await expect(card.getByRole('status')).toContainText('#42 本次识别已入库')
+  // 冻结零延迟的只读对账：此时旧 POST 自身也绝不能把当前按钮改为审核。
+  await expect(start).toBeDisabled()
+  await expect(card.getByRole('button', { name: '题目审核' })).toHaveCount(0)
+  if (order === '刷新仍在途') {
+    oldFull.open(); await oldFinished.wait
+    await expect(refresh).toBeEnabled()
+  } else if (order === '迟到旧清单') {
+    // 删除通知的新清单已读到 0；旧清单的 2 不能在最后放行时覆盖它。
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('notebook-change', { detail: { type: 'delete', id: 123 } })))
+    await expect.poll(() => full).toBe(3)
+    await expect(refresh).toBeEnabled()
+  }
+  await page.clock.runFor(1)
+  if (order === '核对先失败') {
+    await expect(card.getByRole('status')).toContainText('当前共享状态暂未核实')
+    await expect(card.getByRole('button', { name: retry })).toHaveCount(0)
+    expect(posts).toBe(1)
+    await page.clock.runFor(4000)
+  }
+  await expect(card.getByRole('status')).toContainText('#42 本次识别已入库；当前共享状态：待识别')
+  if (order === '迟到旧清单') { oldFull.open(); await oldFinished.wait }
+  await page.clock.runFor(8000)
+  await expect(start).toBeEnabled()
+  await expect(card.getByRole('button', { name: /题目审核|可能再次计费/ })).toHaveCount(0)
+  expect(await page.evaluate(() => sessionStorage.getItem('xiaoxiao:unsettled-originals'))).toBeNull()
+  expect(trace).toEqual(['full:1', 'POST:42', 'full:2', '200/2', ...(order === '迟到旧清单' ? ['full:3'] : []),
+    'status:1', ...(order === '核对先失败' ? ['status:2'] : [])])
+})
 
 test('会话标记不能写入则不启动收费操作', async ({ page, baseURL }) => {
   await seedSingle(page, baseURL!)
@@ -236,7 +382,7 @@ for (const scenario of ['迟到成功', '错版本', '错尝试', '错修订', '
       return route.fulfill({ json: {
         phase: 'ready', version: posts && scenario === '错版本' ? 2 : 1, quality: 'clear', questions: [
           unseen ? item : { ...item, origin_id: 9, attempt: scenario === '错尝试' ? 2 : 1,
-            revision: scenario === '错修订' ? 1 : 0,
+            revision: scenario === '错修订' ? 2 : 0,
             regions: scenario === '不同框' ? [{ ...regions[0], x: 1 }, regions[1]] : scenario === '反序框' ? [...regions].reverse() : regions,
             status: ['空题', '旧预览409', '未知409'].includes(scenario) ? 0 : scenario === '迟到成功' && checks === 1 ? 1 : 2 },
           { ...item, origin_id: 11, attempt: 1, status: 2 },
@@ -255,6 +401,7 @@ for (const scenario of ['迟到成功', '错版本', '错尝试', '错修订', '
     await page.getByRole('button', { name: '确认分题（1）' }).click()
     await page.getByRole('button', { name: '确认识别并保存' }).click()
     const first = page.locator('#split-row-0')
+    await expect(page.locator('#split-row-1').getByRole('link', { name: '查看题目' })).toHaveAttribute('href', '#review?origin_id=11')
     if (scenario === '迟到成功') {
       await expect(first.getByRole('link', { name: '查看题目' })).toHaveAttribute('href', '#review?origin_id=9')
     } else if (scenario === '空题') {
@@ -280,16 +427,18 @@ for (const scenario of ['迟到成功', '错版本', '错尝试', '错修订', '
 
 const regions = [
   [{ x: 0, y: 0, w: 400, h: 300 }, { x: 500, y: 100, w: 300, h: 300 }],
-  [{ x: 100, y: 500, w: 700, h: 400 }],
+  [{ x: 100, y: 500, w: 700, h: 250 }, { x: 300, y: 800, w: 350, h: 150 }],
+  [{ x: 200, y: 600, w: 500, h: 300 }],
+  [{ x: 0, y: 500, w: 900, h: 400 }],
 ]
 /** 两个待选位置使用不同的修订和有序框，避免无意间把顺序当成身份。 */
 function row(position: number, attempt = 0, status = 0) {
   return { label: '合成', text: '合成题', regions: regions[position], selected: true,
-    revision: position + 3, removed: false, attempt, status, origin_id: attempt ? 9 + position : null }
+    revision: 2 * (position + 1), removed: false, attempt, status, origin_id: attempt ? 9 + position : null }
 }
 /** 校验抓到的请求必须属于指定的原位置和认领前次数。 */
 function target(position: number, attempt: number): Target {
-  return { position, version: 5, attempt, revision: position + 3, regions: regions[position] }
+  return { position, version: 5, attempt, revision: 2 * (position + 1), regions: regions[position] }
 }
 
 test('两窗口：尝试 1 空题不能授权尝试 2 的重发，其他待选题不被单项按钮提交', async ({ page: a, context }) => {
@@ -393,6 +542,82 @@ test('双待选：第二题未回执时第一题仍查 1→1→2，离页不再�
   await page.clock.runFor(10_500)
   expect([sent.length, reads]).toEqual([2, 4])
 })
+
+for (const scenario of ['旧预览409', '丢回执反序', '匹配迟到', '排队离开']) {
+  test(`分题链接只来自本地任务的证据：${scenario}`, async ({ page }) => {
+    const four = scenario === '排队离开', count = four ? 4 : 2, ids = Array.from({ length: count }, (_, i) => i)
+    const image = await png(page), bothStarted = gate(), release = gate(), finished = gate()
+    const sent: Target[] = [], trace: string[] = []
+    let reads = 0, answered = false, lateReplies = 0
+    await page.clock.install({ time: new Date('2026-01-01T10:00:00Z') })
+    await page.route('**/multi/image?id=7', r => r.fulfill({ contentType: 'image/png', body: image }))
+    await page.route('**/multi/query?id=7', r => {
+      const n = reads++
+      trace.push('GET:' + n)
+      const questions = ids.map(i => {
+        if (!n) return row(i)
+        // 他页占了第二/第四位置；回执到来前不能借这些已入库行打开题目。
+        if (i === 1 || i === 3) {
+          if (i === 1 && scenario === '匹配迟到') return { ...row(i, 1, answered ? 2 : 1), origin_id: 101 }
+          const other = scenario === '丢回执反序' ? [...regions[i]].reverse() : [{ ...regions[i][0], x: 47 }]
+          return { ...row(i, 1, 2), regions: other, origin_id: 100 + i }
+        }
+        return row(i, 1, i === 0 ? 2 : 1)
+      })
+      return r.fulfill({ json: { version: 5, phase: 'ready', quality: 'clear', questions } })
+    })
+    await page.route('**/multi/confirm?id=7', async r => {
+      const cut = await sentItem(r)
+      sent.push(cut); trace.push('POST:' + cut.position)
+      if (sent.length === 2) bothStarted.open()
+      await bothStarted.wait
+      if (cut.position === 0) return r.fulfill({ json: { position: 0, origin_id: 9, status: 2 } })
+      await release.wait
+      answered = true
+      if (scenario === '旧预览409') await r.fulfill({ status: 409, json: { detail: '该题已提交，请刷新核对' } })
+      else await r.abort().catch(() => {})
+      if (++lateReplies === (four ? 2 : 1)) finished.open()
+    })
+    await page.route('**/question/query?origin_id=9', r => r.fulfill({ json: { ...question, origin_id: 9 } }))
+    await page.goto('/#multi?id=7')
+    await page.getByRole('button', { name: `确认分题（${count}）` }).click()
+    const confirm = page.getByRole('dialog').getByRole('button', { name: '确认识别并保存' })
+    await expect(confirm).toBeEnabled()
+    await page.clock.pauseAt(new Date('2026-01-01T11:00:00Z'))
+    await doubleClick(confirm)
+    const link = (position: number) => page.locator(`#split-row-${position}`).getByRole('link', { name: '查看题目' })
+    await expect.poll(() => reads).toBe(2)
+    await expect(page.locator('.multi .pend')).toContainText('识别中')
+    // 等待共享快照应用而不是只等待请求抵达。
+    await expect(page.locator('.multi .bottom .chips')).toContainText(`已入库 ${four ? 3 : scenario === '匹配迟到' ? 1 : 2} 题`)
+    await expect(link(0)).toHaveAttribute('href', '#review?origin_id=9')
+    await expect(link(1)).toHaveCount(0)
+    if (four) {
+      await expect(page.locator('#split-row-3').getByText('排队中')).toBeVisible()
+      await expect(link(3)).toHaveCount(0)
+      await expect.poll(() => sent.length).toBe(3)
+      await link(0).evaluate(el => (el as HTMLAnchorElement).click())
+      await expect(page.getByRole('heading', { name: '错题审核' })).toBeVisible()
+    }
+    release.open(); await finished.wait
+    if (!four) {
+      if (scenario === '匹配迟到') await expect(link(1)).toHaveAttribute('href', '#review?origin_id=101')
+      else {
+        await expect(page.locator('#split-row-1').getByRole('status')).toContainText(
+          scenario === '旧预览409' ? '本次预览未认领' : '结果未知')
+        await expect(link(1)).toHaveCount(0)
+      }
+      await expect.poll(() => reads).toBe(3)
+      await expect(page.getByTitle('刷新分题状态')).toBeEnabled()
+    }
+    await page.clock.runFor(8000)
+    expect(sent.map(t => t.position).sort()).toEqual(four ? [0, 1, 2] : [0, 1])
+    for (const cut of sent) expect(cut).toEqual(target(cut.position, 0))
+    expect(trace[0]).toBe('GET:0')
+    expect(trace.slice(1, 3).sort()).toEqual(['POST:0', 'POST:1'])
+    expect(trace.slice(3).sort()).toEqual(four ? ['GET:1', 'POST:2'] : ['GET:1', 'GET:2'])
+  })
+}
 
 for (const [name, duration, cached] of [['persistent-set', 7, false], ['local-marker', 8, true]] as const) {
   test(`${name}: 播放至末步、暂停、重播、跳步和缓存重开`, async ({ page }) => {

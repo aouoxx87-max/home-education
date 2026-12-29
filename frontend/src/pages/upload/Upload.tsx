@@ -425,7 +425,8 @@ function RecentCards({
         {recent.map((row, i) => {
           const { question_id: id, status } = row
           const job = active.get(id)
-          const retry = !!marked?.has(id) || !!outcomes[id]?.uncertain
+          const result = outcomes[id]
+          const retry = !!marked?.has(id) || !!result?.uncertain
           const date = new Date(row.create_time)
           return (
             <article key={id} aria-label={`${labels[row.type]}题卡 ${id}`} className={status === 1 ? 'busy' : ''}>
@@ -450,7 +451,12 @@ function RecentCards({
               <button className="sample" aria-label={`放大截图 ${id}`} onClick={() => view(row)}>
                 <Screenshot alt={`截图 ${id}`} file={row.file} />
               </button>
-              {status === 2 ? <small>已入库</small> : outcomes[id] && <small role="status">{outcomes[id].message}</small>}
+              {result && <small role="status">#{id} {result.message}{result.completed && '；' + (
+                state === 'error' || (job?.phase === 'settled' && syncError) ? '当前共享状态暂未核实' :
+                job?.phase === 'settled' || state === 'loading' ? '正在核对当前共享状态' :
+                  ['当前共享状态：待识别', '当前共享状态：识别中', '当前共享状态：已入库'][status]
+              )}</small>}
+              {status === 2 && !result?.completed && <small>已入库</small>}
               <div className="foot">
                 <span>{labels[row.type]}</span>
                 {row.type === 'single' ? (
