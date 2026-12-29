@@ -74,7 +74,7 @@ class PictureService:
         return self._run(
             "generate",
             picture_system_prompt.system_prompt,
-            f"{QUESTION}题目详细内容为：{data}",
+            f"{QUESTION} 题目详细内容为：{data}",
             image_url if upload is None else lambda: data_url(*upload),
         )
 
