@@ -6,6 +6,7 @@ import {
   identifyOriginal,
   queryOriginals,
   queryStatuses,
+  type CardStatus,
   type Original,
 } from '../../api/upload'
 
@@ -38,6 +39,28 @@ export function useRecent() {
   const [active, setActive] = useState(() => new Map<number, Job>(Array.from(marked ?? [],
     id => [id, { controller: new AbortController(), phase: 'verify' }])))
   const jobs = useRef(active)
+  // 与本标签页的 POST 回执分开：只记录确实看到的共享识别及其未完成风险，不持久化。
+  const [sharedRounds, setSharedRounds] = useState<ReadonlyMap<number, 'identifying' | 'retry'>>(() => new Map())
+  const rounds = useRef(sharedRounds)
+
+  /** 两种 GET 采用同一转移规则。旧请求不能跨越本地任务的开始/结算记录一个新的 1。 */
+  const observe = useCallback((rows: CardStatus[], atStart: Map<number, Job>) => {
+    const next = new Map(rounds.current)
+    for (const [id, phase] of next) {
+      if (phase === 'identifying' && !rows.some(row => row.question_id === id)) next.delete(id)
+    }
+    for (const { question_id: id, status } of rows) {
+      const local = jobs.current.get(id)
+      if (atStart.get(id) !== local) continue
+      if (status === 2) next.delete(id)
+      else if ((!local || local.phase === 'settled') && !markers.current?.has(id)) {
+        if (status === 1 && !next.has(id)) next.set(id, 'identifying')
+        else if (status === 0 && next.get(id) === 'identifying') next.set(id, 'retry')
+      }
+    }
+    rounds.current = next
+    setSharedRounds(next)
+  }, [])
 
   /** 同步落标再发 POST；无法保存时不冒险外发。只有可核实的结算才消标。 */
   const mark = useCallback((id: number, pending: boolean) => {
@@ -68,9 +91,8 @@ export function useRecent() {
   }, [])
 
   /** 记录到具体卡号，刷新清单或其他卡成功不会覆盖不明结果。 */
-  const outcome = useCallback((id: number, value?: Outcome, sharedOnly = false) => {
+  const outcome = useCallback((id: number, value?: Outcome) => {
     setOutcomes(old => {
-      if (sharedOnly && old[id]?.completed) return old
       const next = { ...old }
       if (value) next[id] = value
       else delete next[id]
@@ -87,9 +109,11 @@ export function useRecent() {
       reading.current = ctrl
       setState('loading')
       setProblem('')
+      const atStart = jobs.current
       try {
         const rows = await queryOriginals(ctrl.signal)
         if (ctrl.signal.aborted) return false
+        observe(rows, atStart)
         setRecent(rows)
         setSyncError(false)
         setState(rows.length ? 'ready' : 'empty')
@@ -103,7 +127,7 @@ export function useRecent() {
         if (reading.current === ctrl) reading.current = null
       }
     },
-    [],
+    [observe],
   )
 
   useEffect(() => {
@@ -136,6 +160,7 @@ export function useRecent() {
       try {
         const items = await queryStatuses(ctrl.signal)
         if (ctrl.signal.aborted) return
+        observe(items, active)
         setSyncError(false)
         const listChanged = items.length !== recent.length || items.some((item, i) => item.question_id !== recent[i].question_id)
         for (const id of pending) {
@@ -155,13 +180,6 @@ export function useRecent() {
             outcome(id)
           } else outcome(id, { message: '本机未完成识别，上游可能已计费', uncertain: true })
           if (verifying.has(id)) update(id)
-        }
-        // 其他窗口或先前对账失败的在途卡也可能迟到完成。
-        for (const row of recent) {
-          if (row.status !== 1 || active.has(row.question_id) || pending.has(row.question_id)) continue
-          const status = items.find(item => item.question_id === row.question_id)?.status
-          if (status === 0) outcome(row.question_id, { message: '本机未完成识别，上游可能已计费', uncertain: true }, true)
-          if (status === 2) outcome(row.question_id, undefined, true)
         }
         if (listChanged) {
           // 完整清单若已加载失败，只低频核对编号，不循环重拉大图。
@@ -200,12 +218,12 @@ export function useRecent() {
       checking.current?.abort()
       document.removeEventListener('visibilitychange', visibility)
     }
-  }, [active, marked, state, recent, outcome, refresh, update, mark])
+  }, [active, marked, state, recent, observe, outcome, refresh, update, mark])
 
   /** 已校验的同卡状态 2 可结算；状态 1 或回执不明继续只读对账。 */
   async function identify(id: number, acceptsCharge: boolean) {
     const prior = !!markers.current?.has(id)
-    if (jobs.current.has(id) || (prior && !acceptsCharge)) return
+    if (jobs.current.has(id) || ((prior || rounds.current.get(id) === 'retry') && !acceptsCharge)) return
     if (!mark(id, true)) {
       setProblem('无法保存本标签页的识别标记，本次未发送。请检查浏览器会话存储。')
       return
@@ -262,5 +280,5 @@ export function useRecent() {
     }
   }
 
-  return { recent, state, problem, syncError, outcomes, marked, active, refresh, identify, discard }
+  return { recent, state, problem, syncError, outcomes, marked, sharedRounds, active, refresh, identify, discard }
 }

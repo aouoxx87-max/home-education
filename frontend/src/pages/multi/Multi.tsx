@@ -50,7 +50,8 @@ function Workspace({ parent }: { parent: number }) {
   const removed = indices.filter(i => rows[i].removed)
   const undo = lastRemoved !== undefined && rows[lastRemoved]?.removed ? lastRemoved : removed.at(-1)
   const visible = remaining.filter(i => !mistakes || rows[i].hasMistakeMark)
-  const eligible = visible.filter(i => !rows[i].attempt && !progress[i]?.origin && !progress[i]?.failed && !progress[i]?.uncertain && rows[i].regions.length)
+  const canChoose = (i: number) => !rows[i].attempt && !progress[i]?.origin && !progress[i]?.failed && !progress[i]?.uncertain
+  const eligible = visible.filter(i => canChoose(i) && rows[i].regions.length)
   const chosen = (i: number) => choices[i]?.revision === rows[i].revision ? choices[i].selected : rows[i].selected
   // 卡片和最终确认按钮共用同一个收费判断，旧失败原因不能授权新尝试。
   const chargeWarning = (i: number) => !!progress[i]?.uncertain || (rows[i].attempt > 0 && !progress[i]?.knownFailure)
@@ -213,7 +214,7 @@ function Workspace({ parent }: { parent: number }) {
               !selected.includes(i) && !row.attempt && 'unselected'].filter(Boolean).join(' ')}>
             <div className="between rtop">
               <div className="inline">
-                {!row.attempt && !job?.failed && !job?.uncertain && <input type="checkbox" aria-label={`选择第 ${i + 1} 题`}
+                {canChoose(i) && <input type="checkbox" aria-label={`选择第 ${i + 1} 题`}
                   checked={selected.includes(i)} disabled={locked || editing || !row.regions.length}
                   onChange={e => choose([i], e.target.checked)} />}
                 <button disabled={editing} onClick={() => locate(i)}><strong>第 {i + 1} 题</strong></button>

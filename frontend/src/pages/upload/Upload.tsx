@@ -391,7 +391,7 @@ function RecentCards({
   reload: () => void
   view: (row: Original) => void
 }) {
-  const { recent, state, active, problem, syncError, outcomes, marked, identify, discard } = cards
+  const { recent, state, active, problem, syncError, outcomes, marked, sharedRounds, identify, discard } = cards
   const busy = recent.filter((row) => row.status === 1).length
   return (
     <aside className="recent">
@@ -426,7 +426,8 @@ function RecentCards({
           const { question_id: id, status } = row
           const job = active.get(id)
           const result = outcomes[id]
-          const retry = !!marked?.has(id) || !!result?.uncertain
+          const sharedRetry = sharedRounds.get(id) === 'retry'
+          const retry = !!marked?.has(id) || !!result?.uncertain || sharedRetry
           const date = new Date(row.create_time)
           return (
             <article key={id} aria-label={`${labels[row.type]}题卡 ${id}`} className={status === 1 ? 'busy' : ''}>
@@ -456,6 +457,7 @@ function RecentCards({
                 job?.phase === 'settled' || state === 'loading' ? '正在核对当前共享状态' :
                   ['当前共享状态：待识别', '当前共享状态：识别中', '当前共享状态：已入库'][status]
               )}</small>}
+              {sharedRetry && status === 0 && <small role="status">共享识别从「识别中」回到「待识别」，上游可能已计费</small>}
               {status === 2 && !result?.completed && <small>已入库</small>}
               <div className="foot">
                 <span>{labels[row.type]}</span>
