@@ -71,6 +71,8 @@ async def read_body(request: Request, model: type[QuestionKey], limit: int):
         body.extend(chunk)
     try:
         payload = json.loads(body.decode("utf-8"), object_pairs_hook=unique_fields)
+        if model is ReviewChange and isinstance(payload, dict) and "review_revision" not in payload:
+            raise HTTPException(400, "缺少复习版本，请刷新并重新打开页面")
         value = model.model_validate(payload)
         for field in payload.values():
             if isinstance(field, str):

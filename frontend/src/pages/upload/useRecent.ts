@@ -13,6 +13,17 @@ type Job = { controller: AbortController; phase: 'posting' | 'verify' | 'deletin
 type Outcome = { message: string; uncertain?: boolean }
 type State = 'loading' | 'ready' | 'empty' | 'error'
 
+const markerKey = 'xiaoxiao:unsettled-originals'
+
+/** 本标签页只保存可能已发出的卡号，不保存图片、正文或费用判断。 */
+function restoreMarkers(): Set<number> | null {
+  try {
+    const ids = JSON.parse(sessionStorage.getItem(markerKey) ?? '[]')
+    if (Array.isArray(ids) && ids.every(id => Number.isSafeInteger(id) && id > 0)) return new Set(ids)
+  } catch { /* 不可读取时不能把旧标记视为空。 */ }
+  return null
+}
+
 /** 按编号管理操作，清单和状态分别只采纳最新的查询。 */
 export function useRecent() {
   const [recent, setRecent] = useState<Original[]>([])
@@ -22,8 +33,26 @@ export function useRecent() {
   const [syncError, setSyncError] = useState(false)
   const reading = useRef<AbortController | null>(null)
   const checking = useRef<AbortController | null>(null)
-  const jobs = useRef(new Map<number, Job>())
-  const [active, setActive] = useState(jobs.current)
+  const [marked, setMarked] = useState(restoreMarkers)
+  const markers = useRef(marked)
+  const [active, setActive] = useState(() => new Map<number, Job>(Array.from(marked ?? [],
+    id => [id, { controller: new AbortController(), phase: 'verify' }])))
+  const jobs = useRef(active)
+
+  /** 同步落标再发 POST；无法保存时不冒险外发。只有可核实的结算才消标。 */
+  const mark = useCallback((id: number, pending: boolean) => {
+    if (!markers.current) return false
+    const next = new Set(markers.current)
+    if (pending) next.add(id)
+    else next.delete(id)
+    try {
+      if (next.size) sessionStorage.setItem(markerKey, JSON.stringify([...next]))
+      else sessionStorage.removeItem(markerKey)
+    } catch { return false }
+    markers.current = next
+    setMarked(next)
+    return true
+  }, [])
 
   /** 同步占位以拦住同一帧的连续点击，旧状态请求不能解锁新操作。 */
   const update = useCallback((id: number, job?: Job) => {
@@ -91,8 +120,9 @@ export function useRecent() {
       const phase = active.get(row.question_id)?.phase
       return phase !== 'deleting' && (row.status === 1 || phase === 'posting' || phase === 'verify')
     })
-    const verifying = [...active].filter(([, job]) => job.phase === 'verify')
-    if (state === 'loading' || (!watched.length && !verifying.length)) return
+    const verifying = new Set([...active].filter(([, job]) => job.phase === 'verify').map(([id]) => id))
+    const pending = new Set([...verifying, ...[...(marked ?? [])].filter(id => !active.has(id))])
+    if (state === 'loading' || (!watched.length && !pending.size)) return
     let timer: number
     /** 可见且有在途操作时才同步，编号或顺序变化才重拉原图。 */
     async function sync() {
@@ -103,32 +133,39 @@ export function useRecent() {
         const items = await queryStatuses(ctrl.signal)
         if (ctrl.signal.aborted) return
         setSyncError(false)
-        for (const [id, job] of verifying) {
+        for (const id of pending) {
           const status = items.find(row => row.question_id === id)?.status
-          if (status === 1) continue
+          if (status === 1) {
+            outcome(id, { message: '仍在识别，正在核对' })
+            continue
+          }
           if (status === undefined) outcome(id, { message: '已离开最近六张，结果未知', uncertain: true })
-          else if (status === 2) outcome(id)
-          else outcome(id, { message: '本机未完成识别，上游可能已计费', uncertain: true })
-          if (jobs.current.get(id) === job) update(id)
+          else if (status === 2) {
+            if (markers.current?.has(id)) mark(id, false)
+            outcome(id)
+          } else outcome(id, { message: '本机未完成识别，上游可能已计费', uncertain: true })
+          if (verifying.has(id)) update(id)
         }
         // 其他窗口或先前对账失败的在途卡也可能迟到完成。
         for (const row of recent) {
-          if (row.status !== 1 || active.has(row.question_id)) continue
+          if (row.status !== 1 || active.has(row.question_id) || pending.has(row.question_id)) continue
           const status = items.find(item => item.question_id === row.question_id)?.status
           if (status === 0) outcome(row.question_id, { message: '本机未完成识别，上游可能已计费', uncertain: true })
           if (status === 2) outcome(row.question_id)
         }
         if (items.length !== recent.length || items.some((item, i) => item.question_id !== recent[i].question_id)) {
-          void refresh()
+          // 完整清单若已加载失败，只低频核对编号，不循环重拉大图。
+          if (state === 'error') timer = window.setTimeout(sync, 4000)
+          else void refresh()
           return
         }
         setRecent(recent.map((row, i) => ({ ...row, status: items[i].status, type: items[i].type })))
       } catch {
         if (!ctrl.signal.aborted) {
           setSyncError(true)
-          for (const [id, job] of verifying) {
+          for (const id of pending) {
             outcome(id, { message: '状态查询失败，识别结果未知', uncertain: true })
-            if (jobs.current.get(id) === job) update(id)
+            if (verifying.has(id)) update(id)
           }
           timer = window.setTimeout(sync, 4000)
         }
@@ -140,32 +177,47 @@ export function useRecent() {
       checking.current?.abort()
       if (!document.hidden) void sync()
     }
-    const immediate = verifying.some(([id]) => recent.find(row => row.question_id === id)?.status !== 1)
+    const immediate = state !== 'error' && [...verifying].some(id => recent.find(row => row.question_id === id)?.status !== 1)
     const starting = watched.some(
       (row) => row.status === 0 && active.get(row.question_id)?.phase === 'posting',
     )
-    timer = window.setTimeout(sync, immediate ? 0 : starting ? 350 : 1800)
+    timer = window.setTimeout(sync, immediate ? 0 : starting ? 350 : watched.length ? 1800 : 4000)
     document.addEventListener('visibilitychange', visibility)
     return () => {
       clearTimeout(timer)
       checking.current?.abort()
       document.removeEventListener('visibilitychange', visibility)
     }
-  }, [active, state, recent, outcome, refresh, update])
+  }, [active, marked, state, recent, outcome, refresh, update, mark])
 
-  /** 识别回执不直接改卡，始终以服务端当前状态为准。 */
-  async function identify(id: number) {
-    if (jobs.current.has(id)) return
+  /** 已校验的同卡状态 2 可结算；状态 1 或回执不明继续只读对账。 */
+  async function identify(id: number, acceptsCharge: boolean) {
+    const prior = !!markers.current?.has(id)
+    if (jobs.current.has(id) || (prior && !acceptsCharge)) return
+    if (!mark(id, true)) {
+      setProblem('无法保存本标签页的识别标记，本次未发送。请检查浏览器会话存储。')
+      return
+    }
     const controller = new AbortController()
     update(id, { controller, phase: 'posting' })
     setProblem('')
     outcome(id)
     try {
-      await identifyOriginal(id, controller.signal)
+      const status = await identifyOriginal(id, controller.signal)
+      if (controller.signal.aborted) return
+      if (status === 2) {
+        mark(id, false)
+        update(id)
+        outcome(id)
+        setRecent(rows => rows.map(row => row.question_id === id ? { ...row, status } : row))
+        if (reading.current) void refresh() // 正在读取的完整清单可能早于回执。
+        return
+      }
     } catch (reason) {
       if (controller.signal.aborted) return
       if (reason instanceof RecognitionRejected) {
-        outcome(id, { message: reason.message })
+        if (!prior) mark(id, false)
+        outcome(id, { message: reason.message + (prior ? '；较早提交尚未核清' : ''), uncertain: prior })
         update(id)
         void refresh()
         return
@@ -187,6 +239,7 @@ export function useRecent() {
       await deleteOriginal(id, controller.signal)
       if (controller.signal.aborted) return
       update(id)
+      if (markers.current?.has(id)) mark(id, false)
       outcome(id)
       setRecent((rows) => rows.filter((row) => row.question_id !== id))
       await refresh()
@@ -197,5 +250,5 @@ export function useRecent() {
     }
   }
 
-  return { recent, state, problem, syncError, outcomes, active, refresh, identify, discard }
+  return { recent, state, problem, syncError, outcomes, marked, active, refresh, identify, discard }
 }

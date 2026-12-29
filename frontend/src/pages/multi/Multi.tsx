@@ -50,8 +50,10 @@ function Workspace({ parent }: { parent: number }) {
   const removed = indices.filter(i => rows[i].removed)
   const undo = lastRemoved !== undefined && rows[lastRemoved]?.removed ? lastRemoved : removed.at(-1)
   const visible = remaining.filter(i => !mistakes || rows[i].hasMistakeMark)
-  const eligible = visible.filter(i => !rows[i].attempt && !progress[i]?.failed && !progress[i]?.uncertain && rows[i].regions.length)
+  const eligible = visible.filter(i => !rows[i].attempt && !progress[i]?.origin && !progress[i]?.failed && !progress[i]?.uncertain && rows[i].regions.length)
   const chosen = (i: number) => choices[i]?.revision === rows[i].revision ? choices[i].selected : rows[i].selected
+  // 卡片和最终确认按钮共用同一个收费判断，旧失败原因不能授权新尝试。
+  const chargeWarning = (i: number) => !!progress[i]?.uncertain || (rows[i].attempt > 0 && !progress[i]?.knownFailure)
   const selected = eligible.filter(chosen)
   const all = eligible.length > 0 && eligible.length === selected.length
   const locked = busy || preparing || changing || !!problem
@@ -250,10 +252,10 @@ function Workspace({ parent }: { parent: number }) {
                 onClick={() => adjust(i)}>{row.regions.length ? '调整题框' : '手动补框'}</button>}
             </div>}
             {(job || row.attempt > 0) && <div className="between outcome" role="status">
-              <span>{done ? '已入库' : job?.label || (failed ? '本机未入库，上游可能已计费' : '识别中…')}</span>
+              <span>{job?.label || (done ? '已入库' : failed ? '本机未入库，上游可能已计费' : '识别中…')}</span>
               {done ? <a href={'#review?origin_id=' + (job?.origin ?? row.origin_id)}>查看题目</a>
                 : failed && <button className="link" disabled={locked || editing || !row.regions.length}
-                  onClick={() => void prepare([i])}>{job?.uncertain || !job ? chargedRetry : '重试本题'}</button>}
+                  onClick={() => void prepare([i])}>{chargeWarning(i) ? chargedRetry : '重试本题'}</button>}
             </div>}
           </article>
         })}
@@ -285,7 +287,7 @@ function Workspace({ parent }: { parent: number }) {
         <button className="primary" disabled={locked || outdated} onClick={() => {
           setCuts(undefined)
           void send(cuts)
-        }}>{cuts.some(cut => progress[cut.position]?.uncertain || (cut.attempt && !progress[cut.position]))
+        }}>{cuts.some(cut => chargeWarning(cut.position))
           ? chargedRetry : '确认识别并保存'}</button>
       </div>
     </Dialog>}

@@ -19,6 +19,7 @@ export type Item = {
   status: 0 | 1 | 2
 }
 export type Page = {
+  readonly parent: number // 本次只读请求的父图编号，不是服务端尝试令牌。
   phase: 'idle' | 'processing' | 'ready' | 'failed'
   version: number
   quality: 'clear' | 'blurry' | 'partial' | null
@@ -36,20 +37,30 @@ async function request(id: number, action: string, signal: AbortSignal, init: Re
     signal: AbortSignal.any([signal, AbortSignal.timeout(wait)]),
   })
   if (!response.ok) {
-    if (action === 'confirm') throw await recognitionFailure(response)
+    if (action === 'confirm') throw await recognitionFailure(response, 'crop')
     const error = await response.json().catch(() => null)
     throw new Error(typeof error?.detail === 'string' ? error.detail : '请求失败，请刷新核对')
   }
   return response
 }
 
-/** 只读分题结果与进度，核对阶段与版本。 */
+/** 只有可定位的状态和完整的有序框才能授权确认或用于对账。 */
+function validSnapshot(row: Item) {
+  return row && typeof row.text === 'string' && typeof row.removed === 'boolean' && typeof row.selected === 'boolean' &&
+    Number.isSafeInteger(row.revision) && row.revision >= 0 && Number.isSafeInteger(row.attempt) && row.attempt >= 0 &&
+    [0, 1, 2].includes(row.status) && (row.attempt ? Number.isSafeInteger(row.origin_id) && row.origin_id! > 0 :
+      row.status === 0 && row.origin_id === null) && Array.isArray(row.regions) && row.regions.length <= 4 &&
+    row.regions.every(r => r && [r.x, r.y, r.w, r.h].every(Number.isSafeInteger) && r.x >= 0 && r.y >= 0 &&
+      r.w > 0 && r.h > 0 && r.x + r.w <= 1000 && r.y + r.h <= 1000)
+}
+
+/** 只读分题结果与进度，保留取得它的父图编号。 */
 export async function getPage(id: number, signal: AbortSignal): Promise<Page> {
   const data = await (await request(id, 'query', signal)).json()
   if (!['idle', 'processing', 'ready', 'failed'].includes(data?.phase) ||
-      !Number.isSafeInteger(data.version) || !Array.isArray(data.questions))
+      !Number.isSafeInteger(data.version) || !Array.isArray(data.questions) || !data.questions.every(validSnapshot))
     throw new Error('分题结果不完整，请刷新')
-  return data
+  return { ...data, parent: id }
 }
 
 /** 按图片自带的 EXIF 方向解码，显示和裁切共用同一个位图。 */

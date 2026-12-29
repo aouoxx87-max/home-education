@@ -119,13 +119,14 @@ export async function identifyOriginal(id: number, signal: AbortSignal) {
     method: 'POST',
     signal: AbortSignal.any([signal, AbortSignal.timeout(recognitionWait)]),
   })
-  if (!response.ok) throw await recognitionFailure(response)
+  if (!response.ok) throw await recognitionFailure(response, 'single')
   const item = await response.json()
   if (
     item?.question_id !== id ||
     !((response.status === 200 && item.status === 2) || (response.status === 202 && item.status === 1))
   )
     throw new Error('识别结果待核对')
+  return item.status as 1 | 2
 }
 
 /** 仅接受指定题卡的删除成功回执。 */

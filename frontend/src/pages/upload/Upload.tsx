@@ -391,7 +391,7 @@ function RecentCards({
   reload: () => void
   view: (row: Original) => void
 }) {
-  const { recent, state, active, problem, syncError, outcomes, identify, discard } = cards
+  const { recent, state, active, problem, syncError, outcomes, marked, identify, discard } = cards
   const busy = recent.filter((row) => row.status === 1).length
   return (
     <aside className="recent">
@@ -412,7 +412,11 @@ function RecentCards({
       </div>
       <p>题目识别会将本张原图发送至方舟；如需配图，可能再次发送并计费。</p>
       {Object.entries(outcomes).filter(([id]) => !recent.some(row => row.question_id === +id))
-        .map(([id, result]) => <p key={id} role="status">#{id} {result.message}</p>)}
+        .map(([id, result]) => <p key={id} role="status">#{id} {result.message}{result.uncertain && marked?.has(+id) && <>
+          ，请先核对原图编号。<button className="link" disabled={!!active.get(+id)} onClick={event => {
+            if (event.detail <= 1) void identify(+id, true)
+          }}>{chargedRetry}</button>
+        </>}</p>)}
       {state === 'loading' && !recent.length && <p role="status">正在加载最近上传…</p>}
       {problem && <p role="alert">{problem}</p>}
       {syncError && state === 'ready' && <p role="status">识别状态暂不可用，请先刷新核对，勿重复提交。</p>}
@@ -421,6 +425,7 @@ function RecentCards({
         {recent.map((row, i) => {
           const { question_id: id, status } = row
           const job = active.get(id)
+          const retry = !!marked?.has(id) || !!outcomes[id]?.uncertain
           const date = new Date(row.create_time)
           return (
             <article key={id} aria-label={`${labels[row.type]}题卡 ${id}`} className={status === 1 ? 'busy' : ''}>
@@ -455,13 +460,13 @@ function RecentCards({
                     onClick={(event) => {
                       if (event.detail > 1) return
                       if (status === 2) openReview(id)
-                      else void identify(id)
+                      else void identify(id, retry)
                     }}
                   >
                     {status === 0 ? (
                       <>
                         <ScanText size={16} />
-                        {outcomes[id]?.uncertain ? chargedRetry : '题目识别'}
+                        {retry ? chargedRetry : '题目识别'}
                       </>
                     ) : status === 1 ? (
                       <>

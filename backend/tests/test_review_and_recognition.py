@@ -1,12 +1,17 @@
 """仅合成输入、临时 SQLite 和替身 SDK；不读取固定图片或联网。"""
+import base64
 import json
 import sqlite3
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
+from PIL import Image
 
 from app.llm_module import figure, llm_service
+from app.llm_module.animation_svg import safe_animation
 from app.question_module import question_dao
 from app.upload_module import upload_dao
 from test_upload import CARD, STATES, checked, database, local_client, pic, save
@@ -16,7 +21,7 @@ TEXT = "<question_text>合成题干</question_text><analysis>合成解析</analy
 DRAW = TEXT + "<requires_image>true</requires_image>"
 EMPTY = "没有识别出有效题目，本次未入库"
 FIXTURES = Path(__file__).with_name("fixtures")
-REGIONS = [{"x": 0, "y": 0, "w": 1000, "h": 1000}]
+REGIONS = [{"x": 500, "y": 0, "w": 500, "h": 1000}]
 
 
 def result(text):
@@ -29,12 +34,22 @@ def detail(client, origin):
     return checked(client.get(f"/question/query?origin_id={origin}"), 200).json()
 
 
+def synthetic_pair():
+    """父图左红右蓝，裁图只保留右半蓝色，尺寸、像素内容和编码字节均不同。"""
+    with Image.new("RGB", (8, 200), "red") as parent, BytesIO() as full, BytesIO() as part:
+        parent.paste("blue", (4, 0, 8, 200))
+        parent.save(full, "PNG")
+        with parent.crop((4, 0, 8, 200)) as child:
+            child.save(part, "PNG")
+        return full.getvalue(), part.getvalue()
+
+
 def submit_source(client, multi=False):
     """准备合成单卡或已分题的父卡，返回真实提交端点的调用函数。"""
-    image = pic()
     if not multi:
-        origin = save(client, image).json()["question_id"]
+        origin = save(client, pic()).json()["question_id"]
         return origin, lambda: client.post(CARD + str(origin))
+    image, cropped = synthetic_pair()
     parent = checked(client.post("/upload", data={"type": "multi"}, files={"image": image}), 201).json()["question_id"]
     row = dict(label="一", text="合成", regions=REGIONS, hasFigure=False, hasMistakeMark=False,
                isListening=False, unclear=False, partial=False)
@@ -44,7 +59,7 @@ def submit_source(client, multi=False):
                    (parent, json.dumps({"quality": "clear", "questions": [row]})))
     item = dict(version=1, position=0, revision=0, attempt=0, regions=REGIONS)
     return parent, lambda: client.post(f"/multi/confirm?id={parent}",
-                                       data={"item": json.dumps(item)}, files={"image": image})
+                                       data={"item": json.dumps(item)}, files={"image": cropped})
 
 
 def test_stale_review_cannot_replace_reidentified_question(recognition):
@@ -99,7 +114,11 @@ def test_aba_undo_and_all_read_projections(recognition):
         item = detail(c, origin)
         key = item["id"]
         change = dict(id=key, from_status="pending", to_status="mastered")
-        checked(c.post("/notebook/review", json=change), 400)
+        with patch("app.notebook_module.notebook_dao.change_status") as write:
+            missing = checked(c.post("/notebook/review", json=change), 400)
+            write.assert_not_called()
+        assert missing.json()["detail"] == "缺少复习版本，请刷新并重新打开页面"
+        assert detail(c, origin) == item
         for value in [-1, True, "0", 0.1]:
             checked(c.post("/notebook/review", json={**change, "review_revision": value}), 400)
         undo = {**change, "from_status": "mastered", "to_status": "pending"}
@@ -153,6 +172,14 @@ def test_claim_at_each_send_boundary(recognition, monkeypatch, multi, stage, exp
         sdk.side_effect = respond
         checked(submit(), 200 if stage == "未取消" else 404)
         assert sdk.call_count == expected_calls
+        if multi and stage == "未取消":
+            full, crop = synthetic_pair()
+            assert full != crop
+            for call in sdk.call_args_list:  # 第一次识别、第二次自动配图，分别核对真实 SDK 输入。
+                image, _ = call.kwargs["input"][1]["content"]
+                prefix, encoded = image["image_url"].split(",", 1)
+                assert prefix == "data:image/png;base64"
+                assert base64.b64decode(encoded, validate=True) == crop
         assert ids == [parent + int(multi)] * (1 if stage == "识别编码后" else 2)
         with database() as db:
             assert db.execute("SELECT count(*) FROM t_question").fetchone()[0] == int(stage == "未取消")
@@ -231,6 +258,7 @@ def test_one_nonempty_field_is_enough(recognition, tag):
 def test_generated_and_cached_animation(recognition, name):
     """同一合成 SVG 首次生成、详情读取和显式缓存请求；后两次零模型调用。"""
     svg = (FIXTURES / (name + ".svg")).read_text().strip()
+    assert safe_animation(svg) == svg  # 两份正常样例都满足真实入库条件。
     sdk = recognition.client.responses.create
     sdk.side_effect = [result(TEXT), result(f"<svg_animation>{svg}</svg_animation>")]
     with local_client() as c:
@@ -243,3 +271,11 @@ def test_generated_and_cached_animation(recognition, name):
         assert detail(c, origin)["svg_animation"] == svg
         assert checked(c.post("/notebook/animation", **args), 200).json()["svg_animation"] == svg
         sdk.assert_not_called()
+
+
+@pytest.mark.parametrize("fragment", ['<g onclick=""/>', '<script/>', '<line marker-end="url(other.svg#arrow)"/>'])
+def test_cached_scene_rejects_disallowed_input(fragment):
+    """只校验字符串白名单，不执行脚本/事件或访问资源；合法底稿与单一违规属性分开。"""
+    svg = (FIXTURES / "local-marker.svg").read_text().strip()
+    assert safe_animation(svg) == svg
+    assert safe_animation(svg.replace("</svg>", fragment + "</svg>")) is None
