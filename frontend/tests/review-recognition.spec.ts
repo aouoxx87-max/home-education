@@ -181,10 +181,10 @@ for (const scenario of ['直接入库', '504迟到成功', '504复位', '断网�
 }
 
 /** 合成最近清单与 API 的 multipart 形状一致，用编号而不是数组位置关联图片。 */
-async function recentReply(image: Buffer, ids: number[], status: number | number[]) {
+async function recentReply(image: Buffer, ids: number[], status: number | number[], time = (_id: number) => '2026-01-01T00:00:00Z') {
   const form = new FormData()
   const items = ids.map((question_id, i) => ({ question_id, status: typeof status === 'number' ? status : status[i], type: 'single', image: `image_${question_id}`,
-    create_time: '2026-01-01T00:00:00Z' }))
+    create_time: time(question_id) }))
   form.set('items', JSON.stringify(items))
   for (const item of items) form.set(item.image, new Blob([new Uint8Array(image)], { type: 'image/png' }), 'card.png')
   const response = new Response(form)
@@ -390,6 +390,143 @@ for (const fullStarts of [true, false]) test(`历史成功不遮住新的共享�
   await expect(button('题目审核')).toBeEnabled()
   expect(trace.slice(-2)).toEqual(['POST', 'light:2'])
   expect(posts).toBe(2)
+})
+
+/** 模拟不可变的入库秒数和自增编号；完整/轻量 GET 从同一批原图按真实排序各取六张。 */
+async function recentSix(page: Page) {
+  const x = 101, y = 107, image = await png(page)
+  const bank = new Map([100, 101, 102, 103, 104, 105, 106].map(id => [id, 0]))
+  const time = (id: number) => id === y ? '2026-01-01T11:00:00Z' :
+    id < 104 ? '2026-01-01T09:40:00Z' : '2026-01-01T09:50:00Z'
+  const reads: { kind: string; ids: number[] }[] = [], writes: string[] = []
+  const fault = { full: false }
+  await page.clock.install({ time: new Date('2026-01-01T10:00:00Z') })
+  await page.route('**/upload/query*', async r => {
+    const ids = [...bank.keys()].sort((a, b) => time(b).localeCompare(time(a)) || b - a).slice(0, 6)
+    if (new URL(r.request().url()).searchParams.get('status_only') === '1') {
+      reads.push({ kind: 'light', ids })
+      return r.fulfill({ json: ids.map(question_id => ({ question_id, type: 'single', status: bank.get(question_id) })) })
+    }
+    reads.push({ kind: fault.full ? 'full failed' : 'full', ids })
+    if (fault.full) { fault.full = false; return r.abort() }
+    return r.fulfill(await recentReply(image, ids, ids.map(id => bank.get(id)!), time))
+  })
+  await page.route('**/upload/identify?*', r => {
+    const id = Number(new URL(r.request().url()).searchParams.get('id'))
+    expect(r.request().method()).toBe('POST'); expect(id).toBe(x)
+    writes.push(`identify:${id}`); bank.set(id, 2)
+    return r.fulfill({ json: { question_id: id, status: 2 } })
+  })
+  await page.route('**/upload', r => {
+    expect(r.request().method()).toBe('POST')
+    expect(r.request().headers()['content-type']).toContain('multipart/form-data')
+    writes.push(`upload:${y}`); bank.set(y, 0)
+    return r.fulfill({ status: 201, json: { question_id: y, create_time: time(y) } })
+  })
+  await page.route('**/upload/delete?*', r => {
+    const id = Number(new URL(r.request().url()).searchParams.get('id'))
+    expect(r.request().method()).toBe('DELETE'); expect(bank.delete(id)).toBe(true)
+    writes.push(`delete:${id}`); return r.fulfill({ status: 204 })
+  })
+  await page.goto('/#upload')
+  const card = (id: number) => page.getByRole('article', { name: new RegExp(`题卡 ${id}$`) })
+  const button = (id: number, name: string) => card(id).getByRole('button', { name, exact: true })
+  const order = (ids: number[]) => expect(page.locator('.original-grid .caption strong')).toHaveText(ids.map(id => '#' + id))
+  const refresh = () => page.getByRole('button', { name: '刷新最近上传' }).dispatchEvent('click')
+  await order([106, 105, 104, 103, 102, x])
+  await page.clock.pauseAt(new Date(time(y)))
+  return { x, y, image, bank, reads, writes, fault, card, button, order, refresh }
+}
+
+for (const scenario of ['见1后缺席', '已有retry后缺席', '补回2', '只换位']) {
+  test(`最近六张不等于全部原图：${scenario}`, async ({ page }) => {
+    const { x, y, image, bank, reads, writes, card, button, order, refresh } = await recentSix(page)
+    await doubleClick(button(x, '题目识别'))
+    const receipt = card(x).getByRole('status').filter({ hasText: '#101 本次识别已入库' })
+    await expect(receipt).toContainText('正在核对当前共享状态')
+    await page.clock.runFor(1)
+    await expect(button(x, '题目审核')).toBeEnabled()
+    bank.set(x, 0) // 其他页只删错题，不删原图 X。
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('notebook-change', { detail: { type: 'delete', id: 21 } })))
+    await expect(button(x, '题目识别')).toBeEnabled()
+    bank.set(x, 1); await refresh()
+    await expect(receipt).toContainText('当前共享状态：识别中')
+    expect(reads.map(r => r.kind)).toEqual(['full', 'light', 'full', 'full'])
+    if (scenario === '只换位') {
+      bank.set(x, 0)
+      await button(106, '删除题卡').dispatchEvent('click')
+      await order([105, 104, 103, 102, x, 100]) // X 仍在清单里；占据原第六位的是从未见过 1 的 100。
+      await expect(button(x, retry)).toBeEnabled()
+      await expect(button(100, '题目识别')).toBeEnabled()
+      expect(writes).toEqual(['identify:101', 'delete:106'])
+      return
+    }
+    if (scenario !== '见1后缺席') {
+      bank.set(x, 0); await refresh()
+      await expect(button(x, retry)).toBeEnabled()
+    }
+    await page.locator('input[type=file]').setInputFiles({ name: 'Y.png', mimeType: 'image/png', buffer: image })
+    const save = page.getByRole('button', { name: '上传并保存' })
+    await expect(save).toBeEnabled(); await save.dispatchEvent('click')
+    await order([y, 106, 105, 104, 103, 102])
+    await expect(card(x)).toHaveCount(0)
+    await expect(button(y, '题目识别')).toBeEnabled()
+    await expect(page.getByRole('button', { name: retry })).toHaveCount(0)
+    expect(writes).toEqual(['identify:101', 'upload:107'])
+    if (scenario === '已有retry后缺席') {
+      const count = reads.length // 删除错题通知只是重读清单，不是本页删除原图的 204。
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('notebook-change', { detail: { type: 'delete', id: 22 } })))
+      await expect.poll(() => reads.length).toBe(count + 1)
+      await expect(page.getByRole('button', { name: '刷新最近上传' })).toBeEnabled()
+    }
+    const before = reads.length
+    await page.clock.runFor(12_000) // 六张均空闲：留下 X 的观察不应使后台继续查询或提交。
+    expect(reads).toHaveLength(before)
+    bank.set(x, scenario === '补回2' ? 2 : 0)
+    await button(y, '删除题卡').dispatchEvent('click')
+    await order([106, 105, 104, 103, 102, x])
+    if (scenario === '补回2') {
+      await expect(button(x, '题目审核')).toBeEnabled()
+      bank.set(x, 0); await refresh()
+      await expect(button(x, '题目识别')).toBeEnabled(); await expect(button(x, retry)).toHaveCount(0)
+    } else {
+      await expect(receipt).toContainText('当前共享状态：待识别')
+      await expect(card(x).getByText(/共享识别从「识别中」回到「待识别」/)).toBeVisible()
+      await expect(button(x, retry)).toBeEnabled(); await expect(button(x, '题目识别')).toHaveCount(0)
+    }
+    await refresh(); await expect(page.getByRole('button', { name: '刷新最近上传' })).toBeEnabled()
+    await page.clock.runFor(8000)
+    expect(writes).toEqual(['identify:101', 'upload:107', 'delete:107'])
+    if (scenario !== '补回2') {
+      await doubleClick(button(x, retry))
+      await expect(receipt).toContainText('正在核对当前共享状态')
+      await page.clock.runFor(1)
+      await expect(button(x, '题目审核')).toBeEnabled()
+      expect(writes).toEqual(['identify:101', 'upload:107', 'delete:107', 'identify:101'])
+    }
+  })
+}
+
+test('轻量清单缺 X 后完整读失败，随后轻量读按原顺序补回 X=0 仍需明确重试', async ({ page }) => {
+  const { x, y, bank, reads, writes, fault, card, button, order, refresh } = await recentSix(page)
+  const initial = [106, 105, 104, 103, 102, x], shifted = [y, ...initial.slice(0, 5)]
+  bank.set(x, 1); await refresh(); await expect(button(x, '识别中')).toBeDisabled()
+  bank.set(y, 0); fault.full = true // 他页上传 Y；本页仍显示最后一次完整读取的六张。
+  await page.clock.runFor(1800)
+  await expect(page.getByRole('button', { name: '重新加载' })).toBeEnabled()
+  await order(initial)
+  bank.delete(y); bank.set(x, 0) // 他页删除 Y，下一次轻量结果与画面的编号/顺序相同，不需要重读原图。
+  await page.clock.runFor(1800)
+  await expect(button(x, retry)).toBeEnabled(); await expect(button(x, '题目识别')).toHaveCount(0)
+  expect(reads).toEqual([{ kind: 'full', ids: initial }, { kind: 'full', ids: initial }, { kind: 'light', ids: shifted },
+    { kind: 'full failed', ids: shifted }, { kind: 'light', ids: initial }])
+  expect(writes).toEqual([])
+  await button(x, '删除题卡').dispatchEvent('click') // 本页实际删原图，不伪造同一自增编号再次出现。
+  await order([106, 105, 104, 103, 102, 100]); await expect(card(x)).toHaveCount(0)
+  const before = reads.length
+  await page.clock.runFor(12_000)
+  expect(reads).toHaveLength(before)
+  expect(writes).toEqual(['delete:101'])
 })
 
 test('会话标记不能写入则不启动收费操作', async ({ page, baseURL }) => {

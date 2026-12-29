@@ -46,9 +46,7 @@ export function useRecent() {
   /** 两种 GET 采用同一转移规则。旧请求不能跨越本地任务的开始/结算记录一个新的 1。 */
   const observe = useCallback((rows: CardStatus[], atStart: Map<number, Job>) => {
     const next = new Map(rounds.current)
-    for (const [id, phase] of next) {
-      if (phase === 'identifying' && !rows.some(row => row.question_id === id)) next.delete(id)
-    }
+    // 清单只覆盖最近六张；缺席或换位不是状态变化，只处理实际读到的编号。
     for (const { question_id: id, status } of rows) {
       const local = jobs.current.get(id)
       if (atStart.get(id) !== local) continue
@@ -269,6 +267,12 @@ export function useRecent() {
       await deleteOriginal(id, controller.signal)
       if (controller.signal.aborted) return
       update(id)
+      if (rounds.current.has(id)) {
+        const next = new Map(rounds.current)
+        next.delete(id)
+        rounds.current = next
+        setSharedRounds(next)
+      }
       if (markers.current?.has(id)) mark(id, false)
       outcome(id)
       setRecent((rows) => rows.filter((row) => row.question_id !== id))
