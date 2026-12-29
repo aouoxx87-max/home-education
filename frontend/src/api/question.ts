@@ -9,11 +9,12 @@ export type Figure = {
   figure_version: string
 }
 export type Question = Fields & Figure & {
-  id: number
-  origin_id: number
+  readonly id: number
+  readonly origin_id: number
   difficulty_stars: number | null
 }
 
+export class SaveRejected extends Error {}
 export class MissingQuestion extends Error {}
 
 /** 只向本机同源接口请求，超时后由用户主动重试。 */
@@ -34,6 +35,9 @@ async function request(path: string, signal: AbortSignal, body?: string, version
   if (version && response.status !== 200) {
     const error = await response.json()
     throw new DrawingError(typeof error.detail === 'string' ? error.detail : '生成失败，请稍后重试')
+  }
+  if (path === 'save' && [400, 401, 403, 404, 409].includes(response.status)) {
+    throw new SaveRejected([401, 403].includes(response.status) ? '当前请求无保存权限' : '题目已变化或草稿编号无效')
   }
   if (response.status === 404) throw new MissingQuestion()
   if (response.status !== 200) throw new Error()
@@ -56,8 +60,8 @@ export async function queryQuestion(origin: number, signal: AbortSignal): Promis
 
 /** 仅提交原文，双编号匹配后才接受保存回执。 */
 export async function saveQuestion(item: Question, signal: AbortSignal) {
-  const { origin_id, tags, question_text, answer_text, analysis } = item
-  const body = JSON.stringify({ origin_id, tags, question_text, answer_text, analysis })
+  const { id, origin_id, tags, question_text, answer_text, analysis } = item
+  const body = JSON.stringify({ id, origin_id, tags, question_text, answer_text, analysis })
   const receipt = await (await request('save', signal, body)).json()
   if (receipt?.origin_id !== origin_id || receipt.id !== item.id) throw new Error()
   publishUpdate({ type: 'content', id: item.id })

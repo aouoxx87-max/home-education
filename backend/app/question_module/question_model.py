@@ -23,8 +23,9 @@ class Question:
 
 @dataclass(frozen=True, slots=True, repr=False)
 class ReviewEdit:
-    """一次显式保存的来源编号和完整原文，空字符串表示主动清空。"""
+    """审核页打开时的双编号和完整原文，空字符串表示主动清空。"""
 
+    id: int
     origin_id: int
     tags: str
     question_text: str

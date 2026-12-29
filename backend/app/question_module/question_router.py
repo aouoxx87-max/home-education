@@ -30,7 +30,7 @@ class QuestionRoute(APIRoute):
                 return await handle(request)
             except question_service.ReviewMissing as exc:
                 return JSONResponse({"detail": str(exc)}, 404)
-            except question_service.DrawingConflict as exc:
+            except (question_service.ReviewConflict, question_service.DrawingConflict) as exc:
                 return JSONResponse({"detail": str(exc)}, 409)
             except ModelError as exc:
                 detail = {
@@ -113,12 +113,16 @@ def unique_fields(pairs: list[tuple[str, object]]) -> dict:
 
 def parse_payload(payload: object, names: set[str]) -> dict:
     """严格校验来源及白名单内的全部文本，保留每个字符串的原文。"""
+    if isinstance(payload, dict) and names == EDIT_FIELDS and "id" not in payload:
+        raise HTTPException(400, "审核草稿缺少题目编号，请刷新后重新打开")
     if not isinstance(payload, dict) or payload.keys() != names:
         raise ValueError
-    key = payload["origin_id"]
-    if type(key) is not int or not 1 <= key <= MAX_ID:
-        raise ValueError
-    for name in names - {"origin_id"}:
+    keys = names & {"id", "origin_id"}
+    for name in keys:
+        key = payload[name]
+        if type(key) is not int or not 1 <= key <= MAX_ID:
+            raise ValueError
+    for name in names - keys:
         value = payload[name]
         if not isinstance(value, str):
             raise ValueError

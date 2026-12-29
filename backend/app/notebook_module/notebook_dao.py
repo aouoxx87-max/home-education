@@ -10,7 +10,7 @@ COUNTS = """
     COUNT(*) FILTER (WHERE review_status='pending') AS pending,
     COUNT(*) FILTER (WHERE review_status='reviewing') AS reviewing,
     COUNT(*) FILTER (WHERE review_status='mastered') AS mastered"""
-CARD = f"""id, origin_id, {SUBJECT} AS subject, review_status, create_time,
+CARD = f"""id, origin_id, {SUBJECT} AS subject, review_status, review_revision, create_time,
     COALESCE(question_text, '') AS question_text, COALESCE(tags, '') AS tags,
     difficulty_stars, svg"""
 LATEST = "create_time DESC, id DESC"
@@ -76,18 +76,22 @@ def question_page(db: sqlite3.Connection, query: ListQuery) -> dict:
     }
 
 
-def change_status(db: sqlite3.Connection, change: ReviewChange) -> str | None:
-    """在写锁内比较原状态，只改复习列，未命中时读取冲突状态或返回缺题。"""
-    db.execute("BEGIN IMMEDIATE")
-    updated = db.execute(
-        """UPDATE t_question SET review_status = :to_status
-           WHERE id = :id AND review_status = :from_status""",
+def change_status(db: sqlite3.Connection, change: ReviewChange) -> int | None:
+    """仅匹配所见状态和版本，返回实际更新后的版本；未命中返回 None。"""
+    row = db.execute(
+        """UPDATE t_question SET review_status=:to_status, review_revision=review_revision+1
+           WHERE id=:id AND review_status=:from_status AND review_revision=:review_revision
+           RETURNING review_revision""",
         change.model_dump(),
-    )
-    if updated.rowcount:
-        return change.from_status
-    row = db.execute("SELECT review_status FROM t_question WHERE id=?", (change.id,)).fetchone()
+    ).fetchone()
     return row[0] if row else None
+
+
+def review_state(db: sqlite3.Connection, question_id: int) -> sqlite3.Row | None:
+    """在条件更新持有的同一写事务中区分状态冲突与缺题。"""
+    return db.execute(
+        "SELECT review_status, review_revision FROM t_question WHERE id=?", (question_id,)
+    ).fetchone()
 
 
 def delete_question(db: sqlite3.Connection, question_id: int) -> bool:

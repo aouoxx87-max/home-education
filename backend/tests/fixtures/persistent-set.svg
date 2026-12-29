@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500">
+  <metadata id="narration">[{"begin":0,"text":"观察圆点"},{"begin":1,"text":"圆点移动"},{"begin":2,"text":"标出终点"}]</metadata>
+  <circle cx="20" cy="40" r="10"><animate attributeName="cx" from="20" to="60" dur="1500ms"/><set attributeName="fill" to="blue" begin="1s" dur="indefinite"/></circle>
+  <text x="60" y="75"><set attributeName="opacity" to="1" begin="7s"/>终点</text>
+</svg>

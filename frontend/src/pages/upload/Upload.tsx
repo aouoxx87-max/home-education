@@ -1,3 +1,4 @@
+import { chargedRetry } from '../../api/request'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ChevronLeft,
@@ -390,7 +391,7 @@ function RecentCards({
   reload: () => void
   view: (row: Original) => void
 }) {
-  const { recent, state, active, problem, syncError, identify, discard } = cards
+  const { recent, state, active, problem, syncError, outcomes, identify, discard } = cards
   const busy = recent.filter((row) => row.status === 1).length
   return (
     <aside className="recent">
@@ -409,9 +410,12 @@ function RecentCards({
           {state === 'error' ? '重新加载' : '刷新'}
         </button>
       </div>
+      <p>题目识别会将本张原图发送至方舟；如需配图，可能再次发送并计费。</p>
+      {Object.entries(outcomes).filter(([id]) => !recent.some(row => row.question_id === +id))
+        .map(([id, result]) => <p key={id} role="status">#{id} {result.message}</p>)}
       {state === 'loading' && !recent.length && <p role="status">正在加载最近上传…</p>}
       {problem && <p role="alert">{problem}</p>}
-      {syncError && state === 'ready' && <p role="status">正在核对识别状态，请勿重复提交。</p>}
+      {syncError && state === 'ready' && <p role="status">识别状态暂不可用，请先刷新核对，勿重复提交。</p>}
       {state === 'empty' && <p className="empty">暂无上传记录</p>}
       <div className="original-grid">
         {recent.map((row, i) => {
@@ -441,6 +445,7 @@ function RecentCards({
               <button className="sample" aria-label={`放大截图 ${id}`} onClick={() => view(row)}>
                 <Screenshot alt={`截图 ${id}`} file={row.file} />
               </button>
+              {status === 2 ? <small>已入库</small> : outcomes[id] && <small role="status">{outcomes[id].message}</small>}
               <div className="foot">
                 <span>{labels[row.type]}</span>
                 {row.type === 'single' ? (
@@ -456,7 +461,7 @@ function RecentCards({
                     {status === 0 ? (
                       <>
                         <ScanText size={16} />
-                        题目识别
+                        {outcomes[id]?.uncertain ? chargedRetry : '题目识别'}
                       </>
                     ) : status === 1 ? (
                       <>

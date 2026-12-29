@@ -1,3 +1,4 @@
+import { chargedRetry } from '../../api/request'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Check, ChevronDown, ChevronUp, CircleX, Expand, Image, ListOrdered, RefreshCw, ScanText } from 'lucide-react'
 import type { Cut, Item, Region } from '../../api/multi'
@@ -49,7 +50,7 @@ function Workspace({ parent }: { parent: number }) {
   const removed = indices.filter(i => rows[i].removed)
   const undo = lastRemoved !== undefined && rows[lastRemoved]?.removed ? lastRemoved : removed.at(-1)
   const visible = remaining.filter(i => !mistakes || rows[i].hasMistakeMark)
-  const eligible = visible.filter(i => !rows[i].attempt && rows[i].regions.length)
+  const eligible = visible.filter(i => !rows[i].attempt && !progress[i]?.failed && !progress[i]?.uncertain && rows[i].regions.length)
   const chosen = (i: number) => choices[i]?.revision === rows[i].revision ? choices[i].selected : rows[i].selected
   const selected = eligible.filter(chosen)
   const all = eligible.length > 0 && eligible.length === selected.length
@@ -199,8 +200,8 @@ function Workspace({ parent }: { parent: number }) {
           '只显示有明显批改痕迹的题目。全选和确认仅针对当前筛选结果。' : '当前没有带错题标记的分题，可切回全部题目。'}</p>}
         {visible.map(i => {
           const row = rows[i], job = progress[i]
-          const done = row.status === 2 || !!job?.origin
-          const failed = !row.status && !!row.attempt
+          const done = !job?.uncertain && (row.status === 2 || !!job?.origin)
+          const failed = !row.status && (!!row.attempt || !!job?.failed)
           const open = !folded.has(i)
           return <article id={'split-row-' + i} key={i} onClick={e => {
               if (!(e.target as HTMLElement).closest('button,input,a')) locate(i)
@@ -209,7 +210,7 @@ function Workspace({ parent }: { parent: number }) {
               !selected.includes(i) && !row.attempt && 'unselected'].filter(Boolean).join(' ')}>
             <div className="between rtop">
               <div className="inline">
-                {!row.attempt && <input type="checkbox" aria-label={`选择第 ${i + 1} 题`}
+                {!row.attempt && !job?.failed && !job?.uncertain && <input type="checkbox" aria-label={`选择第 ${i + 1} 题`}
                   checked={selected.includes(i)} disabled={locked || editing || !row.regions.length}
                   onChange={e => choose([i], e.target.checked)} />}
                 <button disabled={editing} onClick={() => locate(i)}><strong>第 {i + 1} 题</strong></button>
@@ -249,10 +250,10 @@ function Workspace({ parent }: { parent: number }) {
                 onClick={() => adjust(i)}>{row.regions.length ? '调整题框' : '手动补框'}</button>}
             </div>}
             {(job || row.attempt > 0) && <div className="between outcome" role="status">
-              <span>{done ? '已入库' : job?.label || (failed ? '未入库，可手动重试' : '识别中…')}</span>
+              <span>{done ? '已入库' : job?.label || (failed ? '本机未入库，上游可能已计费' : '识别中…')}</span>
               {done ? <a href={'#review?origin_id=' + (job?.origin ?? row.origin_id)}>查看题目</a>
                 : failed && <button className="link" disabled={locked || editing || !row.regions.length}
-                  onClick={() => void prepare([i])}>重试本题</button>}
+                  onClick={() => void prepare([i])}>{job?.uncertain || !job ? chargedRetry : '重试本题'}</button>}
             </div>}
           </article>
         })}
@@ -278,13 +279,14 @@ function Workspace({ parent }: { parent: number }) {
         <strong>第 {cut.position + 1} 题</strong><ConfirmImage cut={cut} />
       </div>)}</div>
       <p>{outdated ? '题目进度已变化，请关闭后重新选择。' :
-        '确认后将逐题发送以上裁切图至方舟识别、按需配图并保存，可能产生多次模型费用。请核对题框和个人信息。'}</p>
+        '确认后只发送以上选中的裁切图至方舟识别；如需配图，可能再次外发并计费。请核对题框和个人信息。'}</p>
       <div className="between">
         <button className="link" onClick={() => setCuts(undefined)}>继续调整</button>
         <button className="primary" disabled={locked || outdated} onClick={() => {
           setCuts(undefined)
           void send(cuts)
-        }}>确认识别并保存</button>
+        }}>{cuts.some(cut => progress[cut.position]?.uncertain || (cut.attempt && !progress[cut.position]))
+          ? chargedRetry : '确认识别并保存'}</button>
       </div>
     </Dialog>}
   </main>

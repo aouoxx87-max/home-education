@@ -1,6 +1,7 @@
 import json
 import logging
-from collections.abc import AsyncIterable, Iterator
+import sqlite3
+from collections.abc import AsyncIterable, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from io import BytesIO
@@ -206,12 +207,23 @@ def identify_original(question_id: int, pictures: PictureService) -> int:
 
 def identify_claimed(question_id: int, claimed: bytes, pictures: PictureService) -> int:
     """复用已提交的认领，事务外识别和按需绘图，原子完成题目与原图状态。"""
+    def ensure_identifying() -> None:
+        """每次 SDK 外发前短读实际原图或裁图；存储错误不走模型容错。"""
+        try:
+            active = upload_dao.is_identifying(question_id)
+        except (sqlite3.Error, OSError) as exc:
+            raise UploadError(500, "截图存储暂不可用，请稍后重试") from exc
+        if not active:
+            raise UploadError(404, "题卡已删除或识别已取消")
+
     committed = False
     try:
         _, mime = image_type(claimed)
-        context = pictures.identify_upload(claimed, mime)
+        context = pictures.identify_upload(claimed, mime, before_send=ensure_identifying)
         question = question_service.parse_question(question_id, context)
-        question = with_figure(question, claimed, mime, pictures)
+        if not any((text or "").strip() for text in (question.question_text, question.answer_text, question.analysis)):
+            raise UploadError(502, "没有识别出有效题目，本次未入库")
+        question = with_figure(question, claimed, mime, pictures, ensure_identifying)
         with upload_dao.database() as db:
             updated = upload_dao.finish(db, question_id, 2)
             if updated:
@@ -234,7 +246,7 @@ def delete_original(question_id: int) -> None:
 
 
 def with_figure(
-    question: Question, image: bytes, mime: str, pictures: PictureService
+    question: Question, image: bytes, mime: str, pictures: PictureService, before_send: Callable[[], None]
 ) -> Question:
     """仅为本次识别要求配图的题目绘制一次，配图失败仍保留文字。"""
     if not any(
@@ -246,12 +258,10 @@ def with_figure(
     if not question.question_text:
         logger.warning("upload_figure skipped=missing_question_text")
         return question
-    if not upload_dao.is_identifying(question.origin_id):
-        raise UploadError(404, "题卡已删除")
 
     try:
         prompt = drawing_prompt(question.question_text)
-        svg = draw_upload(pictures, image, mime, prompt)
+        svg = draw_upload(pictures, image, mime, prompt, before_send=before_send)
     except ModelError as exc:
         logger.warning("upload_figure skipped=model_error status=%d", exc.status_code)
         return question

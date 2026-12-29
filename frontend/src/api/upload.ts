@@ -1,4 +1,4 @@
-import { options } from './request'
+import { options, recognitionFailure, recognitionWait } from './request'
 
 export type UploadType = 'single' | 'multi'
 export type CardStatus = { question_id: number; type: UploadType; status: 0 | 1 | 2 }
@@ -117,8 +117,9 @@ export async function identifyOriginal(id: number, signal: AbortSignal) {
   const response = await fetch(originals + '/identify?id=' + id, {
     ...options,
     method: 'POST',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(310_000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(recognitionWait)]),
   })
+  if (!response.ok) throw await recognitionFailure(response)
   const item = await response.json()
   if (
     item?.question_id !== id ||

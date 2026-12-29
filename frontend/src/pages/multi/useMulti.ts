@@ -1,7 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { confirm, getImage, getPage, identify, setVisibility, type Cut, type Item, type Page } from '../../api/multi'
+import { RecognitionRejected } from '../../api/request'
+import { confirm, getImage, getPage, identify, setVisibility, type Cut, type Item, type Page, type Target } from '../../api/multi'
 
-type Progress = { label: string; origin?: number; failed?: boolean; queued?: boolean }
+type Attempt = Pick<Target, 'version' | 'position' | 'attempt' | 'revision'>
+type Progress = { label: string; origin?: number; failed?: boolean; queued?: boolean; uncertain?: Attempt }
+
+/** attempt 在认领时递增。不能用另一版本、位置、修订或另一次提交的结果结算本次。 */
+function reconcile(target: Attempt, page?: Page): Progress {
+  const row = page?.questions[target.position]
+  if (page?.phase === 'ready' && page.version === target.version && row && !row.removed &&
+      row.revision === target.revision && row.attempt === target.attempt + 1 &&
+      row.origin_id !== null && Number.isSafeInteger(row.origin_id) && row.origin_id > 0) {
+    if (row.status === 2) return { label: '已入库', origin: row.origin_id }
+    if (row.status === 1) return { label: '本次仍在识别，正在核对', uncertain: target }
+    if (row.status === 0) return { label: '本次在本机未入库，上游可能已计费', failed: true, uncertain: target }
+  }
+  return { label: '无法确认本次提交，结果未知', failed: true, uncertain: target }
+}
 
 /** 模型请求只从按钮事件发出，后台或重新进入页面只查询进度。 */
 export function useMulti(parent: number) {
@@ -30,11 +45,21 @@ export function useMulti(parent: number) {
       if (ctrl.signal.aborted) return
       setPage(next)
       setProblem('')
-      setProgress(old => Object.fromEntries(Object.entries(old).filter(([index, job]) =>
-        job.failed && next.questions[Number(index)]?.status === 0)))
+      setProgress(old => {
+        const latest: Record<number, Progress> = {}
+        for (const [index, job] of Object.entries(old)) {
+          if (job.uncertain) latest[+index] = reconcile(job.uncertain, next)
+          else if (job.failed && next.questions[+index]?.status === 0) latest[+index] = job
+        }
+        return latest
+      })
       if (next.phase === 'ready' || next.phase === 'processing') setWarning('')
     } catch (error) {
-      if (!ctrl.signal.aborted) setProblem(message(error))
+      if (!ctrl.signal.aborted) {
+        setProblem(message(error))
+        setProgress(old => Object.fromEntries(Object.entries(old).map(([position, job]) =>
+          [position, job.uncertain ? reconcile(job.uncertain) : job])))
+      }
     } finally {
       if (read.current === ctrl) read.current = null
     }
@@ -128,8 +153,9 @@ export function useMulti(parent: number) {
 
   /** 最多两题并行，离页不再发送排队中的题，单题失败不重放整批。 */
   async function submit(cuts: Cut[], signal: AbortSignal) {
-    setProgress(Object.fromEntries(cuts.map(cut => [cut.position, { label: '排队中', queued: true }])))
+    setProgress(old => ({ ...old, ...Object.fromEntries(cuts.map(cut => [cut.position, { label: '排队中', queued: true }])) }))
     queue.current = new Map(cuts.map(cut => [cut.position, cut]))
+    /** 每份裁图只发一次；回执不明立即只读核对，不等待其他排队项。 */
     async function consume() {
       while (!signal.aborted && queue.current.size) {
         const cut = queue.current.values().next().value!
@@ -141,7 +167,15 @@ export function useMulti(parent: number) {
           const origin = await confirm(parent, cut, signal)
           if (!signal.aborted) mark({ label: '已入库', origin })
         } catch (error) {
-          if (!signal.aborted) mark({ label: message(error), failed: true })
+          if (signal.aborted) return
+          if (error instanceof RecognitionRejected) mark({ label: error.message, failed: true })
+          else {
+            const { version, position, attempt, revision } = cut
+            const target = { version, position, attempt, revision }
+            mark({ label: '回执不明，正在核对', uncertain: target })
+            const latest = await getPage(parent, signal).catch(() => undefined)
+            if (!signal.aborted) mark(reconcile(target, latest))
+          }
         }
       }
     }

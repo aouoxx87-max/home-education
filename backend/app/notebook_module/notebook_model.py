@@ -51,5 +51,6 @@ class RecordEdit(QuestionKey):
 class ReviewChange(QuestionKey):
     """一次状态迁移或撤销，由调用方提供它实际看到的原状态。"""
 
+    review_revision: int = Field(ge=0, le=2**63 - 1)
     from_status: Status
     to_status: Status

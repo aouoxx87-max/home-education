@@ -29,7 +29,7 @@ class NotebookRoute(APIRoute):
             except notebook_service.MissingQuestion:
                 return JSONResponse({"detail": "题目不存在"}, 404)
             except notebook_service.ReviewConflict as exc:
-                return JSONResponse({"detail": "复习状态已变化", "review_status": exc.args[0]}, 409)
+                return JSONResponse({"detail": "复习状态已变化", **exc.args[0]}, 409)
             except notebook_service.ContentConflict:
                 return JSONResponse({"detail": "题目内容已变化，请核对后再操作"}, 409)
             except ModelError as exc:

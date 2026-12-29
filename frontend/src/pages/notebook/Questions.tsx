@@ -70,13 +70,13 @@ export function LoadState({ error, retry }: { error?: string; retry: () => void 
 
 /** 卡片与详情共用同一状态转换和防重入逻辑。 */
 export function Mark({ item, actions, full, loading }: {
-  item: Pick<Card, 'id' | 'review_status'>; actions: Actions; full?: boolean; loading: boolean
+  item: Pick<Card, 'id' | 'review_status' | 'review_revision'>; actions: Actions; full?: boolean; loading: boolean
 }) {
   const mastered = item.review_status === 'mastered'
   const Icon = mastered ? RefreshCw : CircleCheck
   return <button className={full ? 'control' : 'mark'} disabled={actions.busy || loading || actions.deleting.has(item.id)}
     onClick={() => actions.change({
-      id: item.id, from_status: item.review_status, to_status: mastered ? 'pending' : 'mastered',
+      id: item.id, review_revision: item.review_revision, from_status: item.review_status, to_status: mastered ? 'pending' : 'mastered',
     })}>
     <Icon size={full ? 18 : 14} />{mastered ? '再复习' : '标熟'}
   </button>

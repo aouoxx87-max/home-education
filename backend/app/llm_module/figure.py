@@ -1,5 +1,6 @@
 import logging
 import re
+from collections.abc import Callable
 from xml.etree import ElementTree
 
 from . import picture_system_prompt
@@ -95,13 +96,14 @@ def drawing_prompt(question_text: str) -> str:
 
 
 def draw_upload(
-    pictures: PictureService, image: bytes, mime: str, user_prompt: str
+    pictures: PictureService, image: bytes, mime: str, user_prompt: str,
+    *, before_send: Callable[[], None] | None = None,
 ) -> str | None:
     """沿用绘图系统提示词和共享客户端，将指定原图与完整提示词原样发送一次。"""
     result = pictures._run(
         "generate",
         picture_system_prompt.system_prompt,
         user_prompt,
-        lambda: data_url(image, mime),
+        lambda: data_url(image, mime), before_send=before_send,
     )
     return extract_figure(result)

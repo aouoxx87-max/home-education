@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { ArrowLeft, Copy, Expand, Image, Pencil, Save, Star, Tag } from 'lucide-react'
-import { MissingQuestion, queryImage, queryQuestion, saveQuestion, type Fields, type Question } from '../../api/question'
+import { MissingQuestion, SaveRejected, queryImage, queryQuestion, saveQuestion, type Fields, type Question } from '../../api/question'
 import { Dialog } from '../../components/dialog'
 import { FigurePanel } from './FigurePanel'
 import { Markdown } from './Markdown'
@@ -74,6 +74,7 @@ function Heading({ item }: { item?: Question }) {
 /** 原始输入是保存和预览的唯一来源，各区单独保留进入编辑时的快照。 */
 function Editor({ initial, dirty }: { initial: Question; dirty: RefObject<boolean> }) {
   const [saved, setSaved] = useState(initial)
+  // 双编号随首次展示的草稿保存；后续读取或配图刷新不能重绑。
   const [draft, setDraft] = useState(initial)
   const [snapshots, setSnapshots] = useState<Partial<Fields>>({})
   const [viewing, view] = useState(false)
@@ -114,8 +115,8 @@ function Editor({ initial, dirty }: { initial: Question; dirty: RefObject<boolea
       setSnapshots({})
       notify('已保存')
     } catch (reason) {
-      if (!ctrl.signal.aborted) notify(reason instanceof MissingQuestion
-        ? '暂无识别结果，修改已保留，请重试。' : '保存失败，修改已保留，请重试。')
+      if (!ctrl.signal.aborted) notify(reason instanceof SaveRejected
+        ? reason.message + '，修改已保留。请复制草稿后重新打开审核页。' : '保存失败，修改已保留，请重试。')
     } finally {
       if (!ctrl.signal.aborted) {
         writing.current = null

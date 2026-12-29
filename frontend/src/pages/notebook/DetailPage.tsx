@@ -62,7 +62,7 @@ function Content({ item, actions, loading, error }: {
     if (engaged.current) return
     engaged.current = true
     if (item.review_status === 'pending') {
-      void actions.change({ id: item.id, from_status: 'pending', to_status: 'reviewing' })
+      void actions.change({ id: item.id, review_revision: item.review_revision, from_status: 'pending', to_status: 'reviewing' })
     }
   }
 

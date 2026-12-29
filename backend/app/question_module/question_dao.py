@@ -24,6 +24,7 @@ def ensure_schema(db: sqlite3.Connection) -> None:
         "record_text": "TEXT NOT NULL DEFAULT ''",
         "review_status": """TEXT NOT NULL DEFAULT 'pending'
             CHECK (review_status IN ('pending', 'reviewing', 'mastered'))""",
+        "review_revision": "INTEGER NOT NULL DEFAULT 0",
     }
     definitions = ", ".join(f"{name} {sql}" for name, sql in optional.items())
     # 原图可独立删除，origin_id 仅保留来源编号。
@@ -126,7 +127,7 @@ def save_question(db: sqlite3.Connection, question: Question) -> None:
 def query_review(db: sqlite3.Connection, origin_id: int) -> sqlite3.Row | None:
     """按唯一来源读取审核字段与配图，缺失提示词时供服务层提取原题干。"""
     return db.execute(
-        """SELECT id, origin_id, review_status, record_text, svg_animation, difficulty_stars, svg, user_prompt,
+        """SELECT id, origin_id, review_status, review_revision, record_text, svg_animation, difficulty_stars, svg, user_prompt,
                   CASE WHEN user_prompt IS NULL THEN context END AS prompt_context,
                   COALESCE(tags, '') AS tags,
                   COALESCE(question_text, '') AS question_text,
@@ -151,10 +152,15 @@ def update_review(db: sqlite3.Connection, edit: ReviewEdit) -> int | None:
     row = db.execute(
         """UPDATE t_question SET tags=?, question_text=?, answer_text=?, analysis=?,
                                  update_time=CURRENT_TIMESTAMP
-           WHERE origin_id=? RETURNING id""",
-        (edit.tags, edit.question_text, edit.answer_text, edit.analysis, edit.origin_id),
+           WHERE id=? AND origin_id=? RETURNING id""",
+        (edit.tags, edit.question_text, edit.answer_text, edit.analysis, edit.id, edit.origin_id),
     ).fetchone()
     return row[0] if row else None
+
+
+def review_exists(db: sqlite3.Connection, origin_id: int) -> bool:
+    """在保存未命中的事务内检查该来源是否已换题，不加载正文。"""
+    return db.execute("SELECT 1 FROM t_question WHERE origin_id=?", (origin_id,)).fetchone() is not None
 
 
 def drawing_snapshot(db: sqlite3.Connection, origin_id: int) -> sqlite3.Row | None:

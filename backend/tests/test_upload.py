@@ -1187,7 +1187,7 @@ def test_delete_during_parallel_recognition(recognition, failure):
                 raise OpenAIError("hidden")
         else:
             assert image["image_url"] == urls[1]
-        return SimpleNamespace(output_text="hidden", status="completed")
+        return SimpleNamespace(output_text="<answer_text>hidden</answer_text>", status="completed")
 
     create.side_effect = respond
     with local_client() as c:
@@ -1215,8 +1215,8 @@ def test_delete_during_parallel_recognition(recognition, failure):
             thread.join(10)
         assert "hidden" not in checked(results[0], 502 if failure else 404).text
         assert c.get(STATES).json() == [
-            {"question_id": 3, "status": 0},
-            {"question_id": 2, "status": 2},
+            {"question_id": 3, "status": 0, "type": "single"},
+            {"question_id": 2, "status": 2, "type": "single"},
         ]
         assert create.call_count == 2
         recognition.read_bytes.assert_not_called()
@@ -1226,7 +1226,7 @@ def test_delete_during_parallel_recognition(recognition, failure):
 def test_retry_and_restart(recognition):
     """失败允许主动重试，第二个进程不能清空在途任务，真正重启只复位 1。"""
     create = recognition.client.responses.create
-    create.side_effect = [TimeoutError(), SimpleNamespace(output_text="ok")]
+    create.side_effect = [TimeoutError(), SimpleNamespace(output_text="<answer_text>ok</answer_text>")]
     with local_client() as c:
         save(c, pic())
         checked(c.post(CARD + "1"), 504)

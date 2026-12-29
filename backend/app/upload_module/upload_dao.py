@@ -160,7 +160,7 @@ def delete_original(question_id: int) -> bool:
 
 
 def is_identifying(question_id: int) -> bool:
-    """在发起可选配图前只查原编号是否仍在识别中，不再读取图片。"""
+    """在识别和自动配图真正外发前只查原编号是否仍在识别中，不再读取图片。"""
     with database() as db:
         row = db.execute(
             "SELECT 1 FROM t_original_question WHERE question_id=? AND status=1",

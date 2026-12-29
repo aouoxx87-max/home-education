@@ -1,4 +1,4 @@
-import { options } from './request'
+import { options, recognitionFailure, recognitionWait } from './request'
 
 export type Region = { x: number; y: number; w: number; h: number }
 export type Item = {
@@ -29,11 +29,14 @@ export type Cut = Target & { file: Blob }
 
 /** 仅显式写入使用 POST。回执异常由页面通过只读接口核对。 */
 async function request(id: number, action: string, signal: AbortSignal, init: RequestInit = {}) {
+  // 独立分题沿用原等待时间；不随双阶段预算调整。
+  const wait = action === 'confirm' ? recognitionWait : action === 'identify' ? 625_000 : 60_000
   const response = await fetch('/multi/' + action + '?id=' + id, {
     ...options, ...init,
-    signal: AbortSignal.any([signal, AbortSignal.timeout(init.method ? 625_000 : 60_000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(wait)]),
   })
   if (!response.ok) {
+    if (action === 'confirm') throw await recognitionFailure(response)
     const error = await response.json().catch(() => null)
     throw new Error(typeof error?.detail === 'string' ? error.detail : '请求失败，请刷新核对')
   }
@@ -71,7 +74,7 @@ export async function confirm(id: number, cut: Cut, signal: AbortSignal) {
   body.append('image', file, file.type === 'image/png' ? 'crop.png' : 'crop.jpg')
   const response = await request(id, 'confirm', signal, { method: 'POST', body })
   const receipt = await response.json()
-  if (receipt?.position !== item.position || receipt.status !== 2 || !Number.isSafeInteger(receipt.origin_id))
+  if (receipt?.position !== item.position || receipt.status !== 2 || !Number.isSafeInteger(receipt.origin_id) || receipt.origin_id < 1)
     throw new Error('提交结果不明，请刷新核对')
   return receipt.origin_id as number
 }

@@ -47,13 +47,15 @@ class PictureService:
             "identify", question_system_prompt.system_prompt, QUESTION, image_url
         )
 
-    def identify_upload(self, data: bytes, mime: str) -> str:
+    def identify_upload(
+        self, data: bytes, mime: str, *, before_send: Callable[[], None] | None = None
+    ) -> str:
         """识别指定原图，只返回完整的模型原文。"""
         return self._run(
             "identify",
             question_system_prompt.system_prompt,
             QUESTION,
-            lambda: data_url(data, mime),
+            lambda: data_url(data, mime), before_send=before_send,
         )
 
     def split_upload(self, data: bytes, mime: str) -> str:
@@ -86,12 +88,13 @@ class PictureService:
         system_prompt: str,
         instruction: str,
         source: Callable[[], str] | None = None,
+        *, before_send: Callable[[], None] | None = None,
     ) -> str:
         """执行一次模型请求，诊断记录仅含操作、超时阶段或上游状态以及耗时。"""
         started = monotonic()
         try:
             client, url = self.prepare_request(source)
-            return request_text(client, url, system_prompt, instruction)
+            return request_text(client, url, system_prompt, instruction, before_send=before_send)
         except (APITimeoutError, httpx.TimeoutException, TimeoutError) as exc:
             logger.warning(
                 "model_request operation=%s timeout_phase=%s elapsed_ms=%d",
@@ -188,21 +191,21 @@ def data_url(data: bytes, mime: str) -> str:
     return f"data:{mime};base64,{encoded}"
 
 
-def request_text(client: OpenAI, url: str | None, system_prompt: str, instruction: str) -> str:
+def request_text(
+    client: OpenAI, url: str | None, system_prompt: str, instruction: str,
+    *, before_send: Callable[[], None] | None = None,
+) -> str:
     """单次请求仅在有图片时附带图片输入，检查完成状态并保留响应原文。"""
-    response = client.responses.create(
-        model="ep-20260810212613-7jpn6",
-        input=[
-            {"role": "system", "content": system_prompt},
-            {
-                "role": "user",
-                "content": instruction if url is None else [
-                    {"type": "input_image", "image_url": url},
-                    {"type": "input_text", "text": instruction},
-                ],
-            },
-        ],
-    )
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": instruction if url is None else [
+            {"type": "input_image", "image_url": url},
+            {"type": "input_text", "text": instruction},
+        ]},
+    ]
+    if before_send is not None:
+        before_send()
+    response = client.responses.create(model="ep-20260810212613-7jpn6", input=messages)
     text = getattr(response, "output_text", None)
     if getattr(response, "status", None) not in (None, "completed"):
         raise ModelError(502, "识别服务未完成请求")

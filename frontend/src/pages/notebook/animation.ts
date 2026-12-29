@@ -9,7 +9,10 @@ const targets = new Set(('x y x1 x2 y1 y2 cx cy r rx ry dx dy width height opaci
 
 /** 后端只允许秒或毫秒偏移，不解释事件或脚本。 */
 function seconds(time: string | null) {
-  return time ? parseFloat(time) / (time.trim().endsWith('ms') ? 1000 : 1) : 0
+  const match = time?.trim().match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(ms|s)?$/)
+  if (!match) return undefined
+  const value = Number(match[1]) / (match[2] === 'ms' ? 1000 : 1)
+  return Number.isFinite(value) ? value : undefined
 }
 
 /** 缺少或损坏的讲稿不影响已通过安全筛选的动画和图内字幕。 */
@@ -41,23 +44,30 @@ export function loadAnimation(frame: HTMLIFrameElement, svg: string): Movie {
     for (const attr of node.attributes) {
       if (attr.namespaceURI === 'http://www.w3.org/2000/xmlns/') continue
       if (attr.namespaceURI || /^(on|href|src|style)/i.test(attr.name)) throw new Error()
-      if (/^marker-(start|mid|end)$/.test(attr.name) && /^url\(\s*#[\w.-]+\s*\)$/.test(attr.value.trim())) continue
+      if (/^marker-(start|mid|end)$/.test(attr.name) && /^url\(\s*#[\p{L}\p{N}_.-]+\s*\)$/u.test(attr.value.trim())) continue
       if (/url\s*\(|\\|\/\*|@|:/i.test(attr.value)) throw new Error()
     }
     if (!effects.has(tag)) continue
     const target = node.getAttribute('attributeName')
     if (tag === 'animateMotion' ? target !== null : tag === 'animateTransform'
       ? target !== 'transform' : !targets.has(target ?? '')) throw new Error()
-    const begin = seconds(node.getAttribute('begin'))
+    const begin = seconds(node.getAttribute('begin') ?? '0')
+    if (begin === undefined || begin < 0 || begin >= 40) continue
     const finish = seconds(node.getAttribute('end'))
-    end = Math.max(end, finish || begin + seconds(node.getAttribute('dur')))
+    const raw = node.getAttribute('dur')
+    const dur = seconds(raw)
+    // 持久 set 没有自然终点，不让 indefinite 污染其他效果和旁白时钟。
+    if (finish !== undefined && finish > begin && finish <= 40) end = Math.max(end, finish)
+    else if (tag === 'set' && (raw === null || raw === 'indefinite')) end = Math.max(end, begin)
+    else if (dur !== undefined && dur > 0 && Number.isFinite(begin + dur)) end = Math.max(end, begin + dur)
   }
 
   const cues = readCues(source)
   const last = cues.at(-1)?.begin ?? 0
   // 旁白只给出起点，最后一步按上一段的节奏停留，不能截短尚未结束的动画。
   const hold = cues.length > 1 ? Math.max(4, Math.min(6, last - cues[cues.length - 2].begin)) : 4
-  const duration = Math.min(40, Math.max(end, last + hold))
+  const duration = Math.min(40, Math.max(end, cues.length ? last + hold : 0))
+  if (!(duration > 0)) throw new Error()
   const root = doc.importNode(source, true)
   root.setAttribute('width', '100%')
   root.setAttribute('height', '100%')

@@ -71,6 +71,10 @@ class ReviewMissing(Exception):
     """题目或关联原图不存在，消息仅包含固定的提示文案。"""
 
 
+class ReviewConflict(Exception):
+    """原图已绑定另一道题，旧稿不能保存到新题。"""
+
+
 def query_question(origin_id: int) -> dict:
     """读取审核字段、静态配图及提示词来源，不返回完整 context。"""
     with upload_dao.database() as db:
@@ -105,8 +109,11 @@ def original_image(origin_id: int) -> bytes:
 def save_review(edit: ReviewEdit) -> dict[str, int]:
     """在短事务内更新同一题，提交成功后返回双编号回执。"""
     with upload_dao.database() as db:
+        db.execute("BEGIN IMMEDIATE")
         key = question_dao.update_review(db, edit)
         if key is None:
+            if question_dao.review_exists(db, edit.origin_id):
+                raise ReviewConflict("原图已生成另一道题，请重新打开审核页")
             raise ReviewMissing("暂无识别结果")
     return {"id": key, "origin_id": edit.origin_id}
 

@@ -1,24 +1,10 @@
-import { expect, test as base, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { AddressInfo } from 'node:net'
-import { isolatedServer } from './isolated-server'
-
-// 截图跨会话共享，每个用例需要自己的空主库。
-const test = base.extend<{ server: Awaited<ReturnType<typeof isolatedServer>> }>({
-  server: async ({}, use) => {
-    const server = await isolatedServer()
-    try {
-      await use(server)
-    } finally {
-      await server.stop()
-      rmSync(server.dir, { recursive: true, force: true })
-    }
-  },
-})
-test.use({ baseURL: async ({ server }, use) => use(server.url) })
+import { test } from './fixtures'
 
 const query = (url: URL) => url.pathname === '/upload/query'
 const post = (url: URL) => url.pathname === '/upload'

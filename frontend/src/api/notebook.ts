@@ -8,14 +8,16 @@ export type Subject = Counts & { subject: string }
 export type Card = Pick<Question, 'id' | 'origin_id' | 'question_text' | 'difficulty_stars' | 'svg'> & {
   subject: string
   review_status: Status
+  review_revision: number
   tags: string[]
   create_time: string
 }
 export type Overview = { counts: Counts; subjects: Subject[]; recent: Card[] }
 export type Page = { scope_total: number; items: Card[]; tags: string[]; counts: Counts; total: number }
-export type Change = { id: number; from_status: Status; to_status: Status }
+export type Change = { id: number; from_status: Status; to_status: Status; review_revision: number }
 export type Detail = Question & {
   review_status: Status
+  review_revision: number
   content_version: string
   record_text: string
   svg_animation: string | null
@@ -38,6 +40,11 @@ async function request(path: string, signal?: AbortSignal, change?: Change) {
   return response.json()
 }
 
+/** 版本只能来自读快照或成功回执，缺失时不按零处理。 */
+function validRevision(value: unknown) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
 /** 在响应边界核对全量计数。 */
 function validCounts(counts: Counts) {
   return ['total', 'pending', 'reviewing', 'mastered'].every(key => {
@@ -56,34 +63,46 @@ function validCard(card: Card) {
   return Number.isSafeInteger(card?.id) && card.id > 0 &&
     Number.isSafeInteger(card.origin_id) && card.origin_id > 0 &&
     typeof card.subject === 'string' && typeof card.question_text === 'string' &&
-    Object.hasOwn(labels, card.review_status) && strings(card.tags) &&
+    Object.hasOwn(labels, card.review_status) && validRevision(card.review_revision) && strings(card.tags) &&
     typeof card.create_time === 'string' && Number.isFinite(Date.parse(card.create_time)) &&
     (card.svg === null || typeof card.svg === 'string') &&
     [null, 1, 2, 3, 4, 5].includes(card.difficulty_stars)
+}
+
+/** 旧快照若缺版本，先按双编号读详情并同时替换状态；读不到就不展示可提交的卡。 */
+async function readCards(items: Card[], signal: AbortSignal): Promise<Card[]> {
+  if (!Array.isArray(items)) throw new Error()
+  return Promise.all(items.map(async card => {
+    if (card?.review_revision === undefined && Number.isSafeInteger(card?.id) && card.id > 0 &&
+        Number.isSafeInteger(card.origin_id) && card.origin_id > 0) {
+      const { review_status, review_revision } = await detail(card.id, card.origin_id, signal)
+      card = { ...card, review_status, review_revision }
+    }
+    if (!validCard(card)) throw new Error()
+    return card
+  }))
 }
 
 /** 读取学科进度和最近三题。 */
 export async function overview(signal: AbortSignal): Promise<Overview> {
   const data = await request('overview', signal)
   if (!validCounts(data?.counts) || !Array.isArray(data.subjects) ||
-      !data.subjects.every((s: Subject) => validCounts(s) && typeof s.subject === 'string') ||
-      !Array.isArray(data.recent) || !data.recent.every(validCard)) throw new Error()
-  return data
+      !data.subjects.every((s: Subject) => validCounts(s) && typeof s.subject === 'string')) throw new Error()
+  return { ...data, recent: await readCards(data.recent, signal) }
 }
 
 /** 按当前查询条件读取一页，空页与错误响应分开展示。 */
 export async function questions(query: string, signal: AbortSignal): Promise<Page> {
   const data = await request('list?' + query, signal)
-  if (!validCounts(data?.counts) || !strings(data.tags) || !Number.isSafeInteger(data.scope_total) || !Number.isSafeInteger(data.total) ||
-      !Array.isArray(data.items) || !data.items.every(validCard)) throw new Error()
-  return data
+  if (!validCounts(data?.counts) || !strings(data.tags) || !Number.isSafeInteger(data.scope_total) || !Number.isSafeInteger(data.total)) throw new Error()
+  return { ...data, items: await readCards(data.items, signal) }
 }
 
 /** 全文只复用审核查询，额外核对题目主键及复习状态。 */
 export async function detail(id: number, origin: number, signal: AbortSignal): Promise<Detail> {
   const item = await queryQuestion(origin, signal) as Detail
   if (item.id !== id) throw new MissingQuestion()
-  if (!Object.hasOwn(labels, item.review_status) || typeof item.record_text !== 'string' ||
+  if (!validRevision(item.review_revision) || !Object.hasOwn(labels, item.review_status) || typeof item.record_text !== 'string' ||
       !(item.svg_animation === null || typeof item.svg_animation === 'string') ||
       !validContentVersion(item.content_version)) throw new Error()
   return item
@@ -93,7 +112,8 @@ export async function detail(id: number, origin: number, signal: AbortSignal): P
 export async function review(change: Change): Promise<Change> {
   const data = await request('review', undefined, change)
   if (data?.id !== change.id || data.from_status !== change.from_status ||
-      data.to_status !== change.to_status) throw new Error()
+      data.to_status !== change.to_status || !validRevision(data.review_revision) ||
+      data.review_revision !== change.review_revision + 1) throw new Error()
   return data
 }
 

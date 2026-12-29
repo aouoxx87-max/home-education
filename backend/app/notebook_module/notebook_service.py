@@ -57,12 +57,14 @@ class ReviewConflict(Exception):
 def review(change: ReviewChange) -> dict:
     """标熟、再复习、首次展开和撤销共用条件更新，提交后返回生效的前后状态。"""
     with upload_dao.database() as db:
-        previous = notebook_dao.change_status(db, change)
-        if previous is None:
-            raise MissingQuestion
-        if previous != change.from_status:
-            raise ReviewConflict(previous)
-    return {"id": change.id, "from_status": previous, "to_status": change.to_status}
+        db.execute("BEGIN IMMEDIATE")
+        revision = notebook_dao.change_status(db, change)
+        if revision is None:
+            current = notebook_dao.review_state(db, change.id)
+            if current is None:
+                raise MissingQuestion
+            raise ReviewConflict(dict(current))
+    return {**change.model_dump(), "review_revision": revision}
 
 
 def delete_question(question_id: int) -> None:

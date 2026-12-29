@@ -105,11 +105,12 @@ export function useReview() {
     setBusy(true)
     notify(undefined)
     try {
-      const { id, from_status, to_status } = await review(input)
+      const receipt = await review(undo ? { ...input, from_status: input.to_status, to_status: input.from_status } : input)
+      const { id, to_status } = receipt
       if (deleted.current.has(id)) return
       notify(undo ? { message: '已撤销第 ' + id + ' 题的操作' } : {
         message: '已将第 ' + id + ' 题设为「' + labels[to_status] + '」',
-        undo: { id, from_status: to_status, to_status: from_status },
+        undo: receipt,
       })
     } catch (reason) {
       if (!deleted.current.has(input.id)) {

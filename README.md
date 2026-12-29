@@ -14,7 +14,7 @@
 
 - 按阅读顺序展示题目。红框代表模型辨认的批改痕迹，不能代替人工判断。「只看错题」仅展示有标记的题，全选和批量提交只作用于当前可见、已定位且未提交的题目。点击题框或卡片可互相定位。
 - 用「调整题框」移动或拖动四角，缺框时在原图上拖出新框。可删除或补至四框。通常只有当前页面保留未提交的选择和调整。移除分题时会额外保存该题的勾选和题框，以便撤销。按方向修正后的完整位图取像素，左上向下取整，右下向上取整，多框按顺序靠左纵向拼接，空白处填白，不截取框间内容。
-- 「确认分题」先在浏览器 Canvas 生成实际提交文件，默认 PNG，超过 16 MiB 时改用 JPEG，仍过大或超过 2400 万像素需调整。只有预览中的「确认识别并保存」才按题提交，最多两题并发。离开后不继续发排队项。回执不明先刷新，失败项单独点击「重试本题」再确认。已入库题可按独立原图编号进入审核。
+- 「确认分题」先在浏览器 Canvas 生成实际提交文件，默认 PNG，超过 16 MiB 时改用 JPEG，仍过大或超过 2400 万像素需调整。只有预览中的「确认识别并保存」才按题提交，最多两题并发。离开后不继续发排队项。回执不明时只读 `/multi/query?id=父图编号`：比对分题版本、原始位置、可见性修订与本次认领次数（提交的 attempt + 1），不能拿其他尝试的成功结算本次。匹配的 1 继续查、2 已入库、0 本机未完成但上游可能已计费；查不到或不匹配为未知，不自动重发。仅明确选择单项「可能再次计费，仍要重试」再确认才重新收费提交。已入库题可按独立原图编号进入审核。
 - 分题提示词直接引用 `multi_system_prompt.system_prompt`。用户消息为本卡原图和「请按系统规则找出图片中的每一道题及其位置，只输出 JSON。」。结果含 quality、按阅读顺序的 questions。保留 label、text、section、hasFigure、hasMistakeMark、isListening、unclear、partial 和 regions。每框 x、y、w、h 是 0 到 1000 的整数，宽高必须为正且不越界。无有效定位时整题待补框，不猜测位置。
 
 ### 删除与撤销分题
@@ -108,7 +108,10 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 | `analysis` | TEXT，同名标签中的多段解析 |
 | `svg_animation` | TEXT 可空，旧库启动时追加，默认 NULL。保存完整动态 SVG，独立于静态 `svg`，删除随题清除 |
 | `record_text` | TEXT NOT NULL DEFAULT ''，每题一份个人记录，兼容追加，旧题默认空，删除随题清除 |
-| `review_status` | TEXT NOT NULL DEFAULT 'pending'，限定 pending、reviewing、mastered。启动按需加列，新旧题默认待复习。复习只写此列，独立于原图 status，不写 update_time，不增加副本或统计表 |
+| `review_status` | TEXT NOT NULL DEFAULT 'pending'，限定 pending、reviewing、mastered。启动按需加列，新旧题默认待复习。仅与复习版本一并更新，不改原图 status、update_time 或动画缓存 |
+| `review_revision` | INTEGER NOT NULL DEFAULT 0。每次成功复习或撤销递增 1，不是内容或配图版本 |
+
+**待审核的同批发布顺序**：上线前暂停写入，使用 SQLite 一致性备份或停服后的完整私有库备份（包含未合并的 WAL），确认备份可恢复。先升级后端：首次启动在独占目录的初始化事务内检查列，仅缺列时 ALTER TABLE，新库直接建列；旧题原有复习状态不变，不重建、不清表。迁移成功再放行同批前端并重新打开旧页面，不混用旧写入端。此为上线说明，非已执行的备份或迁移。
 
 初次识别或迁移时，各字段分别取第一对对应标签中的多行文本，只去掉首尾空白，保留内部换行、Markdown、标点和公式反斜杠。缺失、未闭合或空白字段写为 NULL，不影响其他字段或 `context`。数学公式无需满足 XML 语法。模型原文作为不可信文本存储，不执行、不记入日志，不通过上传接口返回。固定图片的两个 GET 接口仍然只返回文本，不保存题目。
 
@@ -131,24 +134,24 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 | GET `/notebook/overview` | 无参数，无请求体 | `counts`、`subjects`（每组含 subject 和四个计数）、`recent`（最多三张题卡） |
 | GET `/notebook/list` | 可选 `subject`、`keyword`、`tag`、`difficulty`、`review_status`、`sort`、`page`、`page_size` | `scope_total` 学科范围题数、`tags` 可选知识点、`counts` 页签计数、`total` 匹配总量、`items` 当前页 |
 | DELETE `/notebook/delete?id=123` | 唯一题目主键 `t_question.id`，无请求体 | 204 空响应，同事务复位仍存在的对应原图状态 |
-| POST `/notebook/review` | 无查询参数，JSON 仅含整数 `id`、`from_status`、`to_status` | `id`、生效前的 `from_status` 和生效后的 `to_status` |
+| POST `/notebook/review` | 无查询参数，JSON 仅含正整数 `id`、`from_status`、`to_status`、非负整数 `review_revision` | `id`、生效的前后状态和递增后的 `review_revision` |
 | POST `/notebook/stem` | JSON 仅含 `id` 和非空白 `question_text`，必传 `If-Match` | `id` 与新 `content_version` |
 | POST `/notebook/record` | JSON 仅含 `id` 和多行 `record_text`，允许空串 | `id` |
 | POST `/notebook/animation` | JSON 仅含 `id`，必传 `If-Match` | `id`、`content_version`、`svg_animation`（已持久化的完整动画 SVG） |
-| GET `/question/query?origin_id=123` | 唯一原图编号，无请求体 | 200 JSON，含 `id`、`origin_id`、`difficulty_stars`（1–5 或 null）、`svg`（静态 SVG 字符串或 null）和四项可编辑字符串，另含 `svg_animation`（有效动画 SVG 或 null）、`review_status`、`record_text`、`content_version`、`user_prompt`、`prompt_source` 和 `figure_version`。四项中的 NULL 返回空串 |
+| GET `/question/query?origin_id=123` | 唯一原图编号，无请求体 | 200 JSON，含 `id`、`origin_id`、`difficulty_stars`（1–5 或 null）、`svg`（静态 SVG 字符串或 null）和四项可编辑字符串，另含 `svg_animation`（有效动画 SVG 或 null）、`review_status`、`review_revision`、`record_text`、`content_version`、`user_prompt`、`prompt_source` 和 `figure_version`。四项中的 NULL 返回空串 |
 | GET `/question/query?origin_id=123&view=image` | 同上，显式指定图片 | 200 原始 JPEG / PNG，响应头 `X-Origin-Id` 对应原图编号。缺少原图返回 404 |
 | POST `/question/regenerate` | 无查询参数，UTF-8 JSON 仅含整数 `origin_id` 和非纯空白字符串 `user_prompt`，上限 2 MiB。页面用 `If-Match` 传双引号包围的 `figure_version` | 200 JSON，含 `id`、`origin_id`、`svg`、`user_prompt`、`prompt_source` 和新 `figure_version` |
-| POST `/question/save` | 无查询参数，UTF-8 JSON 对象，仅含正整数 `origin_id` 及 `tags`、`question_text`、`answer_text`、`analysis` 四个字符串 | 200 JSON，含题目 `id` 和 `origin_id` |
+| POST `/question/save` | 无查询参数，UTF-8 JSON 对象，仅含正整数 `id`、`origin_id` 及 `tags`、`question_text`、`answer_text`、`analysis` 四个字符串 | 200 JSON，含题目 `id` 和 `origin_id` |
 | GET `/picture/identifucation` | 无查询参数、无请求体 | 200 `text/plain; charset=utf-8`，原样返回模型输出 |
 | GET `/picture/generate` | 仅一个必填字符串查询参数 `data`，无请求体 | 200 `text/plain; charset=utf-8`，包含 SVG 时仍为纯文本，不渲染或执行 |
 
 ### 错题本接口
 
-计数包括 `total`、`pending`、`reviewing` 和 `mastered`。题卡返回 `id`、`origin_id`、`subject`、`review_status`、UTC `create_time`、完整 `question_text`、`tags` 数组、`difficulty_stars` 和安全的 `svg`，不含答案、解析、原图和模型原文。
+计数包括 `total`、`pending`、`reviewing` 和 `mastered`。题卡返回 `id`、`origin_id`、`subject`、`review_status`、`review_revision`、UTC `create_time`、完整 `question_text`、`tags` 数组、`difficulty_stars` 和安全的 `svg`，不含答案、解析、原图和模型原文。
 
 列表按学科（省略或空串为跨科）、关键词（字面子串）、标签（中英文逗号分隔、去首尾空白后整项匹配）与 1–5 星难度过滤并统计，再选择复习状态。可选知识点按学科范围提供。排序支持 `latest`（默认）、`earliest`（时间和编号均升序）和 `difficulty`（难度降序，未知最后，同星按最新收录）。页码从 1 开始，页大小 1–60，默认 12。
 
-复习请求仅接受最大 1024 字节的 UTF-8 JSON，题目主键为正整数，两个状态必须不同且均为上述三态。撤销对调成功回执的两个状态再提交。按主键与原状态条件更新，未找到题目返回 404，冲突返回 409 和当前 `review_status`。参数错误返回 400，过长返回 413，媒体类型错误返回 415，存储异常返回 500。
+复习请求仅接受最大 1024 字节的 UTF-8 JSON，题目主键为正整数，两个状态必须不同且均为上述三态。每次操作携带展示时的 `review_revision`，不缺省为 0。五秒内撤销只交换该次成功回执的前后态，沿用回执的新版本。按主键、原状态和版本原子更新；未命中在同一短事务确认，缺题 404，否则 409 并返回当前 `review_status` 和 `review_revision`。例如 0→1 标熟后，他人再复习并标熟至 3，版本 1 的撤销仍冲突，不用最新版本重放。参数错误返回 400，过长返回 413，媒体类型错误返回 415，存储异常返回 500。
 
 删除只接受唯一的十进制正整数 `id`（无前导零，最大 9223372036854775807）。按主键删除一行，再用实际删行返回的 `origin_id` 将对应 `t_original_question.status` 置为 0。原图已不存在时仍提交删除。保留原图字节、上传时间和其他题目，不调用上传删除或识别接口。以后主动重新识别会产生新题目 ID，旧删除和旧复习请求都无法命中新题。参数或正文错误返回 400，来源拒绝返回 403，缺题或重复删除返回 404，存储错误回滚并返回 500。
 
@@ -166,7 +169,7 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 
 只接受 `<svg_animation>` 包裹的单个完整 SVG，限制图元、属性、动画目标、取值和时钟，保留字幕与 `metadata#narration` 的 `begin` 和 `text`。提交前在同一写事务内复核题号与版本，优先复用已有有效结果，仅写入 `svg_animation`，提交成功后返回。详情改题、审核保存或重新生图时，触发器 `invalidate_question_animation` 只在题干、答案、解析或静态图实际改变时清空动画，文本 NULL 与空串视为相同。改标签、复习状态、个人记录或单改绘图提示词不影响缓存。
 
-前端在禁用脚本与外部资源的沙箱内加载 SVG，播放进度取自 SVG 时钟。旁白只提供起点，最后一步按前一段时长保留 4 至 6 秒，同时覆盖实际动画结束时间，最长 40 秒。模型讲解可能有误，请结合原题和标准答案判断。
+前端在禁用脚本与外部资源的沙箱内加载 SVG，播放进度取自 SVG 时钟。旁白只提供起点，最后一步按前一段时长保留 4 至 6 秒，同时覆盖实际动画结束时间，最长 40 秒。持久 `set`（未写 dur 或 indefinite）优先取有限 end，否则只贡献 begin；本图箭头引用可使用中文编号。无可用时长显示加载错误。模型讲解可能有误，请结合原题和标准答案判断。
 
 ### 审核接口
 
@@ -174,7 +177,7 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 
 `t_question.svg` 只存单个完整的 `<svg>…</svg>`。写入和审核读取共用 `safe_svg`，仅去除根元素外的空白，保留 viewBox、尺寸、虚线、折线、旋转文字和中文标注原文。模型说明和旧回执标签只在绘图入口处理。审核查询遇到非裸图、空白或不安全的内容返回 null，不改写历史记录。浏览器使用独立的 `image/svg+xml` Blob 和 `img` 加载，不将 SVG 源码注入页面，切题或离开时释放对象地址。
 
-保存只按唯一的 `t_question.origin_id` 更新四项和 UTC `update_time`，不插入题目，不提交或改写 `svg`、`user_prompt` 和 `context`，保留原图、状态和难度。题干、答案或解析发生变化时同步清空动画。正文按原文写入，包括换行、反斜杠、美元符和 Markdown。主动清空保存为非 NULL 空串，读取不从旧识别结果回退。
+审核草稿固定打开时展示的 `id` 和 `origin_id`；缺 id 的旧页返回 400 并提示刷新。保存按双编号更新，未命中且同来源已换题返回 409，无题 404。拒绝时保留草稿，不自动改绑；仅同一题最后保存生效。成功只更新四项和 UTC `update_time`，不插入题目，不提交或改写 `svg`、`user_prompt` 和 `context`，保留原图、状态和难度。题干、答案或解析发生变化时同步清空动画。正文按原文写入，包括换行、反斜杠、美元符和 Markdown。主动清空保存为非 NULL 空串，读取不从旧识别结果回退。
 
 ### 重新生成配图
 
@@ -186,11 +189,15 @@ ARK_PREVIEW_PORT=18765 XINGYA_VISION_DIR="$(mktemp -d)" ./start.sh
 
 ### 按卡识别的可选配图
 
-仅在主动调用 `POST /upload/identify` 且成功认领后，才从本次识别的 `context` 判断是否需要配图。`requires_image` 或 `has_figure` 的内容去除首尾空白后严格等于小写 `true`，且 `question_text` 非空时，先按编号确认题卡仍在识别中，再调用一次绘图模型。两个标签同时为真也只调用一次。绘图使用本次认领的 JPEG 或 PNG 原始字节和实际 MIME，题干保留图示、多行及 LaTeX，不发送整段识别输出。
+单卡识别及分题确认仅在成功认领后，才从本次识别的 `context` 判断是否需要配图。`requires_image` 或 `has_figure` 的内容去除首尾空白后严格等于小写 `true`，且 `question_text` 非空时，先按编号确认题卡仍在识别中，再调用一次绘图模型。两个标签同时为真也只调用一次。绘图使用本次认领的 JPEG 或 PNG 原始字节和实际 MIME，题干保留图示、多行及 LaTeX，不发送整段识别输出。
 
 首次配图和审核页重新生图都接受单个完整的 `<svg>…</svg>`，前面可有纯文字元素说明。旧三标签回执仍要求 `has_figure=true` 且只有一对 `figure_svg`，明确无图时不提取。两种格式均只允许基本静态图元、文字及内部箭头标记。拒绝多图、畸形 XML、DTD、处理指令、脚本、事件属性、外部引用和不支持的样式。检查过程不执行或重新序列化 SVG，不存储外围标签、图形说明或绘图响应全文。SVG 仍按不可信文本处理。
 
-缺少有效题干、绘图失败、返回无图或 SVG 无效时保留识别成果，`svg` 为 NULL，只记录固定原因和适用的错误状态码，不自动重发。识别与绘图均在写事务外完成。原图删除后不会补插迟到结果，已发送的模型请求无法撤回。历史题目不会自动补图，查询和普通保存均不改写已有 SVG 或提示词。
+新识别若题干、答案、解析三者全空白，直接返回 502「没有识别出有效题目，本次未入库」，跳过配图与插题，仍有效的认领复位 0；原图保留。仅缺一两项仍可入库，历史解析/回填与人工清空不变。
+
+识别及自动绘图分别在编码和组装完成、实际 SDK 调用前短读同一认领编号（分题用裁图编号）。已删除/取消则不再外发，读库故障作为存储错误；检查与网络发送间仍有不可消除的小窗口。固定图、手动重绘及动画不受该状态限制。
+
+已取得有效文字但缺少题干、绘图模型失败、返回无图或 SVG 无效时保留识别成果，`svg` 为 NULL，只记录固定原因和适用的错误状态码，不自动重发。识别与绘图均在写事务外完成。原图删除后不会补插迟到结果，已发送的模型请求无法撤回。历史题目不会自动补图，查询和普通保存均不改写已有 SVG 或提示词。
 
 ### 独立模型接口
 
@@ -209,7 +216,7 @@ curl --noproxy '*' --get --data-urlencode 'data=已知 A + B = 8，画出线段�
 
 来源或加载方式被拒返回 403。识别附带查询参数、生成缺失或重复 `data`、`data` 为空或全为空白、生成附带额外参数，以及任一接口携带非空请求体均返回 400。只有通过校验才按需读取 `SEED_API_KEY` 和图片。密钥缺失返回 503，图片不可读或为空返回 500，上游失败、未完成或无有效文本返回 502。
 
-两个接口在同一应用生命周期中复用客户端。HTTPX 的连接、读取、写入和等待池连接分别使用 60 秒超时，不能据此推断请求总耗时。SDK 自动重试与重定向均已禁用。**超时后上游仍可能执行和计费，请勿自动重发。**
+两个接口在同一应用生命周期中复用客户端。HTTPX 的连接、读取、写入和等待池连接分别使用 300 秒超时。单卡识别和分题确认可能连续识别与配图两次，客户端共等待最多 625 秒；这不是端到端总耗时或上游停止处理的保证。SDK 自动重试与重定向均已禁用。**超时后上游仍可能执行和计费，请勿自动重发。**
 
 排查时可在后端终端查找 `model_request` 警告。日志只记录操作 `identify` 或 `generate`、从模型服务开始准备请求到捕获异常的 `elapsed_ms`，以及以下两类信息之一。请勿提供请求 URL、题目、密钥或原图。
 
@@ -227,7 +234,7 @@ curl --noproxy '*' --get --data-urlencode 'data=已知 A + B = 8，画出线段�
 - 0 对应「题目识别」，历史 NULL 视为 0。短事务用 UPDATE RETURNING 将目标状态改为 1 并取原图。已在识别或已完成时直接返回现状。
 - 1 对应「识别中」。提交后按文件字节确定 JPEG 或 PNG，复用共享客户端与原试题提示词，事务外识别一次，再按需绘图至多一次。不同编号可并行，上传识别不会读取固定桌面文件。
 - 2 对应「题目审核」。同一短事务内先按原编号限定状态 1 更新为 2，命中后插入题目，提交成功才返回完成。识别失败或写入回滚后按编号将 1 复位为 0，允许主动重试。原图已删除则丢弃迟到结果。缺少密钥返回 503，上游错误返回 502，超时返回 504。
-- 页面在可见且有识别在途或回执待核对时查询轻量状态，编号顺序变化再加载完整清单。回执不明不重发，先核对，失败后允许主动重试。
+- 页面在可见且有识别在途或回执待核对时查询轻量状态，编号顺序变化再加载完整清单。单卡遇到超时、504、网络中断或其他不明回执先 GET `/upload/query?status_only=1` 按编号核对：2 已入库，1 继续查，0 本机未完成但上游可能已计费，离开最近六张或查询失败为结果未知。不会自动重发；不明时只有用户选择「可能再次计费，仍要重试」才发起下一次识别。
 
 ## 开发与回归
 
